@@ -342,7 +342,8 @@ blocked; with `keep`, a valid one passes, judged as its method.
 hosts with settings of their own, and how tempeh listens: its
 addresses, IPv4 and IPv6, HTTP/3, the largest request body, network
 error logging and an onion service. An admin changes the settings
-there, for every host or one; a host's value can be *as for every host*
+there, for every host or one, in the form under the settings for every
+host; a host's value can be *as for every host*
 again, and × takes its entry out. It is written into tempeh.yaml
 ([Written into tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml)).
 

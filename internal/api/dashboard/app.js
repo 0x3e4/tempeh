@@ -713,6 +713,7 @@
   // update leaves hover, focus, selected text and scroll positions alone.
   // Children with a key are matched by it, the others by position.
   function morph(node, kids) {
+    if (node.dataset.first) settled(node);
     const keyed = new Map();
     for (const c of node.children) if (c.dataset.key) keyed.set(c.dataset.key, c);
     let cur = node.firstChild;
@@ -771,8 +772,30 @@
   // replaces it; one with nothing to show yet gets a skeleton.
   function pending(node, rows, kind) {
     delete node.dataset.shown;
+    delete node.dataset.first;
     if (node.firstElementChild) node.setAttribute("aria-busy", "true");
     else skeleton(node, rows, kind);
+  }
+
+  // The first load: every region of the page on screen that has nothing yet
+  // shows a skeleton, so a section is never a bare heading while data comes.
+  // Its own render replaces it; firstSettled clears the ones nothing filled.
+  function firstSkeletons() {
+    for (const r of document.querySelectorAll(".region")) {
+      if (r.firstChild || r.dataset.shown || r.offsetParent === null) continue;
+      skeleton(r, 2);
+      r.dataset.first = "1";
+    }
+  }
+
+  function settled(node) {
+    delete node.dataset.first;
+    node.removeAttribute("aria-busy");
+    if (node.childElementCount === 1 && node.firstElementChild.classList.contains("skeleton")) node.replaceChildren();
+  }
+
+  function firstSettled() {
+    for (const r of document.querySelectorAll(".region[data-first]")) settled(r);
   }
 
   function failed(node, what, err) {
@@ -1040,7 +1063,9 @@
     const values = c.values(points);
     const tops = c.rows.map((_, plot) => {
       const peak = Math.max(1, ...c.series.filter((s) => s.plot === plot && c.shows(s.key)).flatMap((s) => values[s.key]));
-      const step = niceStep(peak, 3);
+      // what is counted (requests, bytes) steps by 1 at least: no "1 B, 1 B, 0 B"
+      const whole = c.axes[plot] === fmt || c.axes[plot] === size;
+      const step = whole ? Math.max(1, Math.ceil(niceStep(peak, 3))) : niceStep(peak, 3); // 2.5 is no step for counts
       return { top: Math.max(step * Math.ceil(peak / step), step), step };
     });
     // The last step is still filling up: a line to it would look like a drop.
@@ -1070,6 +1095,8 @@
         items.push(svg("line", { class: "grid-line", x1: L.x0, x2: L.x1, y1: y, y2: y }));
         items.push(svg("text", { class: "axis", x: L.x0 - 8, y: y + 4, "text-anchor": "end" }, c.axes[i](v)));
       }
+      // a plot under another is named in the gap above it (c.titles)
+      if (i > 0 && c.titles && c.titles[i]) items.push(svg("text", { class: "plot-title", x: L.x0, y: row.y0 - 8 }, c.titles[i]));
     });
     const ticks = Math.min(L.w > 720 ? 7 : 3, times.length);
     for (let n = 0; n < ticks; n++) {
@@ -1191,6 +1218,7 @@
   // its line on and off.
   const traffic = newChart({
     region: "charts", label: tr("Traffic over time"), rows: [0.56, 0.44], gutter: 48, axes: [fmt, fmt], open: true,
+    titles: [null, tr("what the rules did")],
     series: [
       { key: "requests", plot: 0 },
       { key: "block", plot: 1 },
@@ -1759,6 +1787,8 @@
     const on = (v.hosts || []).length > 0;
     $("cache-meta").textContent = on ? tr("on {hosts}", { hosts: v.hosts.join(", ") }) : "";
     cached.report = stats;
+    // Off: no figures to show, so the empty column goes and the note takes the width.
+    $("cache-figures").hidden = !on;
     if (!on) {
       hideChart(cached);
       full($("cache-figures"));
@@ -2083,11 +2113,15 @@
 
   async function loadNetwork() {
     const gen = ++networking.gen;
+    const regions = ["network-all", "network-hosts", "network-listen"].map($);
+    for (const r of regions) if (!r.dataset.shown) pending(r, 2);
     try {
       const rep = await api("api/network");
       if (gen === networking.gen) renderNetwork(rep);
     } catch (err) {
-      if (gen === networking.gen) stale($("network-hosts"), "api/network", err);
+      if (gen !== networking.gen) return;
+      stale($("network-hosts"), "api/network", err);
+      for (const r of regions) if (!r.dataset.shown) settled(r);
     }
   }
 
@@ -2126,7 +2160,7 @@
         { key: "tcip", label: "True-Client-IP" },
         { key: "pseudo", label: tr("pseudo IPv4") },
         { key: "override", label: tr("method override") },
-        edit ? { key: "act", label: el("span", {}, tr("change")) } : null, // an element: no label before the buttons in a stacked row
+        edit ? actionsCol() : null, // named for a screen reader only: the buttons say what they do
       ], (h) => el("tr", { key: h.host },
         el("td", { class: "fill" }, el("code", {}, clean(h.host))),
         el("td", {}, netOnOff(h.grpc)),
@@ -2219,6 +2253,7 @@
 
   async function loadRobotsTxt() {
     const gen = ++robotsTxt.gen;
+    if (!$("robotstxt-hosts").dataset.shown) pending($("robotstxt-hosts"), 2);
     try {
       const rep = await api("api/robots");
       if (gen === robotsTxt.gen) renderRobotsTxt(rep);
@@ -2258,13 +2293,13 @@
       { key: "host", label: tr("host"), sort: (h) => h.host },
       { key: "mode", label: tr("tempeh's lines") },
       { key: "lines", label: tr("lines"), sort: (h) => robotsLines(h.text) },
-      { key: "act", label: el("span", {}, tr("show")) }, // an element: no label before the buttons in a stacked row
+      actionsCol(), // named for a screen reader only: the buttons say what they do
     ], (h) => el("tr", { key: h.host },
       el("td", { class: "fill" }, el("code", {}, clean(h.host))),
       el("td", {}, robotsMode(h.mode)),
       el("td", { class: "num" }, fmt(robotsLines(h.text))),
       el("td", { class: "nowrap" },
-        el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Show {name}", { name: h.host }), onclick: () => pickRobots(h.host) }, edit ? tr("change") : tr("show")),
+        el("button", { type: "button", class: "btn btn--link", "aria-label": edit ? tr("Change {name}", { name: h.host }) : tr("Show {name}", { name: h.host }), onclick: () => pickRobots(h.host) }, edit ? tr("change") : tr("show")),
         edit ? el("button", { type: "button", class: "btn btn--link", "aria-label": tr("Take {name} out", { name: h.host }),
           onclick: () => removeRobots(h.host) }, "×") : null)),
     { cls: "compact", label: tr("Hosts with lines of tempeh's"), stack: true }));
@@ -4206,7 +4241,7 @@
       allow: list("allow", (d.tools || {}).allow, "search\nread_*"),
       deny: list("deny", (d.tools || {}).deny, "delete_*\nadmin_*"),
       rate: el("input", { id: id("rate"), class: "input input--short", type: "number", min: "0", max: "100000", step: "1", inputmode: "numeric", value: d.rate ? String(d.rate) : "" }),
-      maxBody: text("max-body", d.max_body, { maxlength: "12", placeholder: "256K", class: "input input--short" }),
+      maxBody: text("max-body", d.max_body, { maxlength: "12", placeholder: tr("default: {value}", { value: "256K" }), class: "input input--short" }),
       meta: text("meta", d.resource_metadata, { maxlength: "512", placeholder: "https://mcp.example.com/.well-known/oauth-protected-resource/mcp" }),
       oauth: list("oauth", d.oauth_paths, "/.well-known/oauth-protected-resource\n/.well-known/oauth-authorization-server\n/token"),
     };
@@ -5388,18 +5423,19 @@
       BOT_ACTIONS.map(([v, label]) => el("option", { value: v, selected: v === now }, label)));
     };
     const actionLabel = (cat) => BOT_ACTIONS.find(([v]) => v === ((rules.get(cat) || {}).action || ""))[1];
+    const anySet = rep.categories.some((cat) => rules.get(cat)); // who set a rule, and when: a column only once one has
     full($("bot-rules"), grid("bot-rules", rep.categories, [
       { key: "category", label: tr("category"), sort: catName },
       { key: "requests", label: tr("requests"), cls: "num opt--tiny", sort: (cat) => bots.stats ? counts.get(cat) || 0 : null },
       { key: "happens", label: tr("what happens"), sort: actionLabel },
-      { key: "set", label: tr("set"), cls: "opt", sort: (cat) => (rules.get(cat) || {}).added ? Date.parse(rules.get(cat).added) : null },
-    ], (cat) => {
+      anySet ? { key: "set", label: tr("set"), cls: "opt", sort: (cat) => (rules.get(cat) || {}).added ? Date.parse(rules.get(cat).added) : null } : null,
+    ].filter(Boolean), (cat) => {
       const r = rules.get(cat), desc = (BOT_CATEGORIES[cat] || [])[1] || "";
       return el("tr", { key: cat },
         el("td", { class: "bot-cat" }, el("span", {}, catName(cat)), el("span", { class: "meta" }, desc)),
         el("td", { class: "num opt--tiny" }, bots.stats ? fmt(counts.get(cat) || 0) : ""),
         el("td", {}, pick(cat)),
-        el("td", { class: "meta opt nowrap" }, r ? clean((r.by ? r.by + ", " : "") + since(r.added)) : ""));
+        anySet ? el("td", { class: "meta opt nowrap" }, r ? clean((r.by ? r.by + ", " : "") + since(r.added)) : "") : null);
     }, { cls: "compact bots-table", label: tr("Category pages") }));
     renderBotDirectory();
     renderBotScore();
@@ -6597,13 +6633,13 @@
     const hosts = serving.rep ? [...(serving.rep.config || []), ...(serving.rep.added || []).map((h) => h.name)] : [];
     const f = {
       host: text("host", d.host, { required: true, list: id("hosts"), maxlength: "253", placeholder: "api.example.com" }),
-      path: text("path", d.path, { maxlength: "200", placeholder: "/api" }),
+      path: text("path", d.path, { maxlength: "200", placeholder: tr("e.g. {value}", { value: "/api" }) }),
       name: text("name", d.name, { maxlength: "64", placeholder: tr("host and path") }),
-      spec: text("spec", kept ? d.file || d.spec : d.spec, { maxlength: "200", placeholder: "auto", disabled: kept }),
+      spec: text("spec", kept ? d.file || d.spec : d.spec, { maxlength: "200", placeholder: tr("default: {value}", { value: "auto" }), disabled: kept }),
       base: text("base", d.base, { maxlength: "200", placeholder: tr("from the document") }),
       docHost: text("doc-host", d.document_host, { maxlength: "253", list: id("hosts"), placeholder: "api.example.com" }),
-      refresh: text("refresh", d.refresh, { maxlength: "12", placeholder: "10m", class: "input input--short" }),
-      maxBody: text("max-body", d.max_body, { maxlength: "12", placeholder: "1M", class: "input input--short" }),
+      refresh: text("refresh", d.refresh, { maxlength: "12", placeholder: tr("default: {value}", { value: "10m" }), class: "input input--short" }),
+      maxBody: text("max-body", d.max_body, { maxlength: "12", placeholder: tr("default: {value}", { value: "1M" }), class: "input input--short" }),
       unchecked: el("textarea", { id: id("unchecked"), class: "textarea textarea--short", rows: "3", spellcheck: "false", translate: "no", placeholder: "/api/docs\n/api/redoc" }, (d.unchecked || []).join("\n")),
     };
     const save = async (ev) => {
@@ -7134,7 +7170,7 @@
       : user ? tr("Named by the login proxy") : tr("The login proxy gives no name");
     const granted = String(allowed.granted || "").replace(/^any:/, ""); // a session from before names had kinds
     // replaceChildren takes nodes and strings, never an array: spread
-    const how = granted === "default" ? [tr("as everyone who gets in: dashboard.roles names no one for it")]
+    const how = granted === "default" ? [tr("for everyone who signs in: dashboard.roles lists no one for it")]
       : granted ? [tr("through"), " ", el("code", { translate: "no" }, clean(granted))] : [];
     $("me-grant").replaceChildren(el("span", { class: "badge" }, tr(role || "none")), ...(how.length ? [" ", ...how] : []));
     const out = $("me-out");
@@ -9233,8 +9269,19 @@
       return n;
     };
     const text = (id, get, set, max, rows) => bind(rows > 1
-      ? el("textarea", { id, class: "textarea", rows, maxlength: max, spellcheck: "true" })
+      ? el("textarea", { id, class: "textarea textarea--prose", rows, maxlength: max, spellcheck: "true" })
       : el("input", { id, class: "input", type: "text", maxlength: max, autocomplete: "off" }), get, set);
+    // the page's language: any tag, as tempeh.yaml takes it; those tempeh has
+    // texts for are offered, each named in the dashboard's language
+    const langName = (() => {
+      try {
+        const names = new Intl.DisplayNames([LOC], { type: "language" });
+        return (l) => { try { return names.of(l) || l; } catch { return l; } };
+      } catch { return (l) => l; }
+    })();
+    const langs = el("datalist", { id: "pf-langs" }, (r.languages || []).map((l) => el("option", { value: l }, clean(langName(l)))));
+    const lang = bind(el("input", { id: "pf-lang", class: "input", type: "text", maxlength: 35, autocomplete: "off", spellcheck: "false", list: "pf-langs" }),
+      () => d.lang, (v) => { d.lang = v; });
     const font = bind(el("select", { id: "pf-font", class: "select" }, ["sans", "serif", "mono"].map((f) => el("option", { value: f }, f))),
       () => d.font, (v) => { d.font = v; });
     const translate = bind(el("select", { id: "pf-translate", class: "select" },
@@ -9294,7 +9341,7 @@
         el("legend", { class: "pages__legend" }, tr("on every page")),
         el("div", { class: "field-row" },
           pageField(tr("site name"), text("pf-site", () => d.site_name, (v) => { d.site_name = v; }, 100, 1)),
-          pageField(tr("language"), text("pf-lang", () => d.lang, (v) => { d.lang = v; }, 35, 1)),
+          pageField(tr("language"), lang), langs,
           pageField(tr("font"), font)),
         pageField(tr("translate"), translate),
         el("p", { class: "meta" }, tr("Texts left as they are come in tempeh's translations; texts you change stay as written. Your own translations: pages.translations in tempeh.yaml.")),
@@ -9699,6 +9746,7 @@
 
   async function loadAgents() {
     const gen = ++agenting.gen;
+    if (!$("agents").dataset.shown) pending($("agents"), 2);
     try {
       const rep = await api("api/agents");
       if (gen === agenting.gen) renderAgents(rep);
@@ -10260,6 +10308,7 @@
     } else {
       stale($("bans"), "api/bans", bans.reason);
     }
+    firstSettled();
     if (state.page === "audit") await loadAudit(true);
     renderScope();
     await loadEvents(true);
@@ -10471,6 +10520,8 @@
     side.toggleAttribute("data-open", open);
     menuButton.setAttribute("aria-expanded", String(open));
     menuButton.title = open ? tr("Close the menu") : tr("Open the menu");
+    menuButton.setAttribute("aria-label", menuButton.title); // its name, not "Pages" like the page of that name
+    if (open) footShade(); // the drawer, as it lays out now: is there more below its foot?
   }
   menuButton.addEventListener("click", () => openMenu(!side.hasAttribute("data-open")));
   document.addEventListener("keydown", (ev) => {
@@ -10542,6 +10593,16 @@
   });
   new ResizeObserver(placeMe).observe(side);
   side.addEventListener("scroll", placeMe, { passive: true });
+  // Pages under the sidebar's foot, out of sight: a shade over the foot
+  // says there is more to scroll to. The sidebar scrolls on a wide screen,
+  // the drawer (#side-nav) on a phone: whichever of them has more below.
+  const foot = side.querySelector(".side__foot"), sideNav = $("side-nav");
+  const below = (n) => getComputedStyle(n).overflowY !== "visible" && n.scrollHeight - n.scrollTop - n.clientHeight > 1;
+  const footShade = () => foot.classList.toggle("is-over", below(side) || below(sideNav));
+  for (const n of [side, sideNav]) {
+    n.addEventListener("scroll", footShade, { passive: true });
+    new ResizeObserver(footShade).observe(n); // the width, and pages shown or hidden as the role loads
+  }
   addEventListener("resize", placeMe);
   document.addEventListener("pointerdown", (ev) => { if (me.open && !me.contains(ev.target)) me.open = false; });
   me.addEventListener("keydown", (ev) => {
@@ -10887,8 +10948,10 @@
 
   async function start() {
     renderColChooser();
+    let known = false; // what the role may do came back: a failed request is no reason to give
     try {
       Object.assign(allowed, await api("api/actions"));
+      known = true;
       // An address of its own, or docs/: the documentation tempeh serves.
       if (allowed.docs === "docs/" || ["https:", "http:"].some((s) => String(allowed.docs || "").startsWith(s + "//"))) {
         $("docs-link").href = allowed.docs;
@@ -10912,20 +10975,25 @@
     $("agents-block").hidden = !featureOn("markdown") && !featureOn("agent_search");
     // One field finds a name served and, for admins, serves a new one.
     $("hosts-add").hidden = !allowed.admin;
-    $("hosts-label").textContent = allowed.admin ? tr("find or serve") : tr("find");
     $("hosts-name").placeholder = allowed.admin ? tr("shop.example.com or *.example.com") : tr("a name served");
     $("route-form").hidden = !allowed.admin;
     $("test-add").hidden = !allowed.admin;
     $("admin").hidden = !allowed.admin;
     $("audit-tab").hidden = !allowed.audit;
     $("backups-tab").hidden = !allowed.backups;
-    if (state.page === "backups" && !allowed.backups) setPage("overview", false);
+    if (state.page === "backups" && !allowed.backups) {
+      setPage("overview", false);
+      if (known) say(tr("The Backups page needs the admin role, changes on the dashboard (dashboard.actions) and a folder for snapshots (backup.dir)."));
+    }
     else if (state.page === "backups") {
       pending($("backups"), 4);
       loadBackups();
     }
     renderConfigNote();
-    if (state.page === "audit" && !allowed.audit) setPage("overview", false);
+    if (state.page === "audit" && !allowed.audit) {
+      setPage("overview", false);
+      if (known) say(tr("The Audit page needs the admin role and an audit log kept in a file (audit.path)."));
+    }
     else if (state.page === "audit") {
       pending($("audit"), 8);
       loadAudit();
@@ -10943,5 +11011,6 @@
   initTester();
   initPages();
   loadingAll();
+  firstSkeletons();
   start();
 })();

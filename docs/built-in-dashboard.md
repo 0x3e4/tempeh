@@ -25,6 +25,12 @@ language shown, which opens the others, and *Sign out* with OIDC. When the
 login proxy sends no name, the account is `default_user` as a label, a
 plain word capitalised (*Dashboard*).
 
+A section that has nothing yet while the page loads shows a skeleton
+in its place. A field names what goes in; an example in it starts with
+*e.g.*, and *default:* says what applies when it is left empty. A page
+your role cannot open, such as *Audit* or *Backups*, sends you to the
+overview and says what it needs.
+
 | Group | Page | What it shows |
 | --- | --- | --- |
 | Monitor | *Overview* | traffic, the world map, what was saved, the top lists, the TLS of the clients ([The TLS hello](client-signals.md#the-tls-hello)), logins and routes |
@@ -112,6 +118,9 @@ what it lists.
 The figures add up the window: 1 h, 6 h, 24 h or [all days](#all-of-it-past-the-retention).
 Point at the traffic chart, or focus it and use the arrow keys, and the
 figures show that step. Click a figure to hide its line.
+Its lower plot, titled *what the rules did*, holds the requests blocked,
+tarpitted and challenged, and those shadow rules would have blocked; a
+chart of counts steps in whole numbers.
 
 ### The world map
 

@@ -32,9 +32,8 @@
       <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M7.5 3.5 3 8l4.5 4.5 1.06-1.06L5.12 8l3.44-3.44zM12.5 3.5 8 8l4.5 4.5 1.06-1.06L10.12 8l3.44-3.44z"/></svg>
       <span class="visually-hidden">Sidebar</span>
     </button>
-    <button type="button" class="btn btn--icon side__menu" id="side-menu" aria-expanded="false" aria-controls="side-nav" title="Open the menu">
+    <button type="button" class="btn btn--icon side__menu" id="side-menu" aria-expanded="false" aria-controls="side-nav" title="Open the menu" aria-label="Open the menu">
       <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path class="side__menu-open" d="M2 3h12v1.5H2zM2 7.25h12v1.5H2zM2 11.5h12V13H2z"/><path class="side__menu-close" d="M3.47 2.4 8 6.94l4.53-4.54 1.07 1.07L9.06 8l4.54 4.53-1.07 1.07L8 9.06 3.47 13.6 2.4 12.53 6.94 8 2.4 3.47z"/></svg>
-      <span class="visually-hidden">Pages</span>
     </button>
     <p class="brand__tag side__tag">Identity-aware security gateway</p>
   </div>
@@ -480,7 +479,7 @@
         <textarea id="robotstxt-text" class="textarea" rows="8" maxlength="65536" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="User-agent: GPTBot&#10;Disallow: /"></textarea></label>
       <div class="room-settings__go">
         <button class="btn" type="button" id="robotstxt-show">show</button>
-        <button class="btn" type="submit" id="robotstxt-save">Save</button>
+        <button class="btn" type="submit" id="robotstxt-save">save</button>
         <button class="btn btn--link" type="button" id="robotstxt-remove">take tempeh's lines out</button>
       </div>
     </form>
@@ -516,8 +515,8 @@
       <h2 id="h-bans">Bans</h2>
     </div>
     <form class="field-row ban-form" id="ban-form" novalidate hidden>
-      <label for="ban-value" class="field__label">ban</label>
-      <input id="ban-value" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="203.0.113.7, 203.0.113.0/24 or a JA4">
+      <label for="ban-value" class="field__label">address or JA4</label>
+      <input id="ban-value" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="e.g. 203.0.113.7 or 203.0.113.0/24">
       <label for="ban-ttl" class="visually-hidden">For how long</label>
       <select id="ban-ttl" class="select">
         <option value="1h">for 1 hour</option>
@@ -599,7 +598,7 @@
   <section class="block" data-pg="rules" aria-labelledby="h-test">
     <div class="head">
       <h2 id="h-test">Test a rule</h2>
-      <p class="meta">Nothing is loaded or changed here. <code>tempeh ctl sigma add</code> activates a rule.</p>
+      <p class="meta">A test loads and changes nothing until you add the rule. <code>tempeh ctl sigma add</code> activates a rule.</p>
     </div>
     <div class="tester">
       <form class="tester__form" id="test-form" novalidate>
@@ -670,7 +669,7 @@
       <p class="meta" id="hosts-meta"></p>
     </div>
     <form class="field-row ban-form" id="hosts-form" role="search" novalidate>
-      <label for="hosts-name" class="field__label" id="hosts-label">find</label>
+      <label for="hosts-name" class="field__label" id="hosts-label">host</label>
       <input id="hosts-name" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="a name served" aria-describedby="hosts-found">
       <button type="submit" class="btn" id="hosts-add" hidden>serve</button>
     </form>
@@ -711,9 +710,6 @@
           <label for="route-upstream" class="field__label">server</label>
           <input id="route-upstream" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="203.0.113.10 or https://origin.example.net">
         </span>
-        <button type="submit" class="btn">add route</button>
-      </div>
-      <div class="field-row">
         <span class="field" id="route-send-field">
           <label for="route-send" class="field__label">ask the server for</label>
           <select id="route-send" class="select">
@@ -729,6 +725,7 @@
             <option value="off">is not checked</option>
           </select>
         </span>
+        <button type="submit" class="btn">add route</button>
       </div>
       <p class="meta" id="route-says" aria-live="polite"></p>
     </form>
@@ -767,8 +764,6 @@
     </div>
     <p class="meta block__lede">What the upstream is told of the client, and whether gRPC passes: for every host, and a host's own where it differs.</p>
     <dl class="facts facts--grid region" id="network-all"></dl>
-    <h3 class="storage-head">Hosts with settings of their own</h3>
-    <div class="region" id="network-hosts"></div>
     <details class="room-form" id="network-box" hidden>
       <summary>Change it, for every host or one</summary>
       <form class="room-settings" id="network-form" aria-label="Change the network settings">
@@ -812,9 +807,11 @@
             <option value="keep">passed on, the method they name judged</option>
             <option value="inherit">as for every host</option>
           </select></label>
-        <div class="room-settings__go"><button class="btn" type="submit">Save</button><button class="btn btn--link" type="reset">clear</button></div>
+        <div class="room-settings__go"><button class="btn" type="submit">save</button><button class="btn btn--link" type="reset">clear</button></div>
       </form>
     </details>
+    <h3 class="storage-head">Hosts with settings of their own</h3>
+    <div class="region" id="network-hosts"></div>
     <h3 class="storage-head">How tempeh listens</h3>
     <dl class="facts facts--grid region" id="network-listen"></dl>
   </section>
@@ -833,8 +830,8 @@
       <p class="meta" id="tokens-meta">For scripts and companions: each may do on the admin API what its role may.</p>
     </div>
     <form class="field-row ban-form" id="token-form" novalidate>
-      <label for="token-name" class="field__label">make</label>
-      <input id="token-name" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="what it is for: grafana, a script">
+      <label for="token-name" class="field__label">what it is for</label>
+      <input id="token-name" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="e.g. grafana, a script">
       <label for="token-role" class="visually-hidden">Its role</label>
       <select id="token-role" class="select" translate="no">
         <option value="viewer">viewer</option>
@@ -1167,7 +1164,7 @@
         </select></label>
       <label class="field" for="room-idle"><span class="field__label">idle, every host</span>
         <input id="room-idle" class="input" type="text" maxlength="10" autocomplete="off" placeholder="5m"></label>
-      <div class="room-settings__go"><button class="btn" type="submit">Save</button></div>
+      <div class="room-settings__go"><button class="btn" type="submit">save</button></div>
     </form>
   </section>
 
@@ -1186,7 +1183,7 @@
         <label class="field" for="room-event-room"><span class="field__label">room</span>
           <input id="room-event-room" class="input" type="text" maxlength="64" pattern="[a-z0-9][a-z0-9_\-]*" autocomplete="off" placeholder="the host's own" list="room-path-names"></label>
         <datalist id="room-path-names"></datalist>
-        <label class="field" for="room-event-start"><span class="field__label">starts</span>
+        <label class="field field--from" for="room-event-start"><span class="field__label">starts</span>
           <input id="room-event-start" class="input" type="datetime-local" required></label>
         <label class="field" for="room-event-end"><span class="field__label">ends</span>
           <input id="room-event-end" class="input" type="datetime-local" required></label>
@@ -1257,7 +1254,7 @@
     <form class="room-settings" id="room-except" aria-label="Paths that never wait" hidden>
       <label class="field field--wide" for="room-except-paths"><span class="field__label">paths that never wait, every host's, as written</span>
         <input id="room-except-paths" class="input" type="text" maxlength="13000" autocomplete="off" placeholder="/assets/** /api/health"></label>
-      <div class="room-settings__go"><button class="btn" type="submit">Save</button></div>
+      <div class="room-settings__go"><button class="btn" type="submit">save</button></div>
     </form>
   </section>
 
