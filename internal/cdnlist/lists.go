@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"math/big"
 	"math/rand/v2"
 	"net/http"
 	"net/netip"
@@ -103,7 +105,7 @@ func (l *Lists) Name(a netip.Addr) string {
 }
 
 // Load reads the cache file: the lists of the CDNs refreshed, checked as a
-// download is.
+// download is. A list refused is reported, and the others are taken.
 func (l *Lists) Load() error {
 	if l == nil || l.cache == "" {
 		return nil
@@ -119,19 +121,22 @@ func (l *Lists) Load() error {
 	if err := json.Unmarshal(data, &cached); err != nil {
 		return fmt.Errorf("%s: %w", l.cache, err)
 	}
+	// A CDN's list refused leaves the others' taken.
+	var errs []error
 	for _, n := range l.names {
 		c, ok := cached[n]
 		if !ok {
 			continue
 		}
 		if err := l.acceptable(n, c.Prefixes, l.others(n)); err != nil {
-			return fmt.Errorf("%s: %s: %w", l.cache, n, err)
+			errs = append(errs, fmt.Errorf("%s: %s: %w", l.cache, n, err))
+			continue
 		}
 		l.mu.Lock()
 		l.lists[n] = newList(c.Fetched, c.Prefixes)
 		l.mu.Unlock()
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // others are the ranges of every CDN but name, built in and fetched.
@@ -164,6 +169,9 @@ func (l *Lists) acceptable(name string, ps []netip.Prefix, others map[string][]n
 	if _, err := Check(raw, l.sources[i].Min); err != nil {
 		return err
 	}
+	if err := withinSpace(ps, l.builtIn[name]); err != nil {
+		return err
+	}
 	others[name] = ps
 	if o := Overlap(others); o != "" {
 		return errors.New(o)
@@ -176,9 +184,79 @@ func (l *Lists) acceptable(name string, ps []netip.Prefix, others map[string][]n
 // at every refresh until it slows every request down.
 func maxRanges(builtIn int) int { return 4*builtIn + 100 }
 
+// A fetched range may be maxWider bits wider than the CDN's widest range
+// built in, of its family, and a fetched list may cover maxSpace times the
+// addresses its ranges built in do, and a /16 (IPv4) or a /32 (IPv6) more.
+// Of a family it has no range built in of, a list may hold that /16 or
+// /32 alone.
+// Counting ranges alone would let a list of a CDN built in as single
+// addresses hold thousands of /12s: most of the IPv4 space, which tempeh
+// would then never ban on its own.
+const (
+	maxWider = 2
+	maxSpace = 4
+)
+
+// withinSpace checks the width of each range of ps and the addresses all
+// of them cover, by family, against the CDN's ranges built in.
+func withinSpace(ps, builtIn []netip.Prefix) error {
+	for _, v4 := range []bool{true, false} {
+		family, bits, spare := "IPv4", 32, 16
+		if !v4 {
+			family, bits, spare = "IPv6", 128, 32
+		}
+		widest, built := bits, new(big.Int)
+		for _, p := range builtIn {
+			if p.Addr().Is4() == v4 {
+				widest = min(widest, p.Bits())
+				built.Add(built, size(p))
+			}
+		}
+		none := built.Sign() == 0
+		if none {
+			widest = spare + maxWider // none built in: the spare space alone
+		}
+		most := new(big.Int).Mul(built, big.NewInt(maxSpace))
+		most.Add(most, new(big.Int).Lsh(big.NewInt(1), uint(bits-spare)))
+		covered := new(big.Int)
+		for _, p := range ps {
+			if p.Addr().Is4() != v4 {
+				continue
+			}
+			switch {
+			case p.Bits() < widest-maxWider && none:
+				return fmt.Errorf("%s is wider than a /%d, the most a list may hold of %s, of which none is built in", p, widest-maxWider, family)
+			case p.Bits() < widest-maxWider:
+				return fmt.Errorf("%s is wider than a /%d, %d bits more than the widest %s range built in", p, widest-maxWider, maxWider, family)
+			}
+			covered.Add(covered, size(p))
+		}
+		if covered.Cmp(most) > 0 {
+			return fmt.Errorf("%s addresses of %s, more than the %s a list may cover: %d times those built in and a /%d", count(covered), family, count(most), maxSpace, spare)
+		}
+	}
+	return nil
+}
+
+// count is n in digits, or as a power of two where that is shorter to
+// read (IPv6).
+func count(n *big.Int) string {
+	if n.BitLen() <= 40 {
+		return n.String()
+	}
+	f, _ := new(big.Float).SetInt(n).Float64()
+	return fmt.Sprintf("about 2^%.1f", math.Log2(f))
+}
+
+// size is the number of addresses of p.
+func size(p netip.Prefix) *big.Int {
+	return new(big.Int).Lsh(big.NewInt(1), uint(p.Addr().BitLen()-p.Bits()))
+}
+
 // Refresh fetches the lists of the CDNs refreshed. A list that fails its
-// checks, or would take the place of one with half as many ranges or
-// twice as many, is not taken: the last good one stays.
+// checks, or has less than half the ranges or more than twice as many of
+// the last list and those built in (GuardBuiltIn), is not taken: the last
+// good one stays.
 func (l *Lists) Refresh(ctx context.Context, names ...string) {
 	if l == nil {
 		return
@@ -202,7 +280,9 @@ func (l *Lists) Refresh(ctx context.Context, names ...string) {
 			if before == 0 {
 				before = len(l.builtIn[n])
 			}
-			err = Guard(len(ps), before)
+			// Measured against the last list and those built in: one list
+			// forged or cut short must not keep the CDN's own out for ever.
+			err = GuardBuiltIn(len(ps), before, len(l.builtIn[n]))
 		}
 		if err == nil {
 			err = l.acceptable(n, ps, l.others(n))

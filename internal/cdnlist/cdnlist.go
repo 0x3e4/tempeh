@@ -201,12 +201,28 @@ func short(s string) string {
 // Guard refuses a list that lost half its ranges or grew past twice as
 // many (and ten) since before: a list broken at its source. It counts
 // ranges only: a list swapped for one as long passes.
-func Guard(now, before int) error {
+func Guard(now, before int) error { return GuardBuiltIn(now, before, 0) }
+
+// GuardBuiltIn is Guard, with the ranges built in (0: none known) as a
+// second measure: a list is refused only below half of the shorter one or
+// above twice the longer one (and ten). A list forged or cut short once
+// so cannot keep the CDN's own out for ever, in either direction.
+func GuardBuiltIn(now, before, builtIn int) error {
+	low, high := before, before
+	if builtIn > 0 {
+		low, high = min(before, builtIn), max(before, builtIn)
+	}
 	switch {
-	case before > 0 && now*2 < before:
-		return fmt.Errorf("%d ranges, %d before: more than half are gone", now, before)
-	case before > 0 && now > 2*before+10:
-		return fmt.Errorf("%d ranges, %d before: more than twice as many", now, before)
+	case low > 0 && now*2 < low:
+		if builtIn == 0 {
+			return fmt.Errorf("%d ranges, %d before: more than half are gone", now, before)
+		}
+		return fmt.Errorf("%d ranges, %d before and %d built in: more than half are gone", now, before, builtIn)
+	case high > 0 && now > 2*high+10:
+		if builtIn == 0 {
+			return fmt.Errorf("%d ranges, %d before: more than twice as many", now, before)
+		}
+		return fmt.Errorf("%d ranges, %d before and %d built in: more than twice as many", now, before, builtIn)
 	}
 	return nil
 }

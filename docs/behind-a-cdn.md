@@ -257,10 +257,17 @@ Only such a CDN's list is fetched, because a list forged on its way would
 add addresses: without the secret they name no client. A list is taken
 only over HTTPS, from the CDN's own host, and only as tempeh would build
 it in. It is refused when it holds a private or reserved range, one wider
-than an IPv4 /12 or an IPv6 /24, an address of another CDN, half as many
-ranges as before or more than twice as many, or more than four times
-the ranges built in (and 100). The last good list then stays, and the
-built-in ranges are never taken away.
+than an IPv4 /12 or an IPv6 /24, an address of another CDN, in one
+refresh fewer than half the ranges of the last list or of those built
+in (the shorter) or more than twice those of the longer, or more than
+four times the ranges built in (and 100). It
+is also bounded by the addresses it covers, per IPv4 and IPv6: no range
+more than two bits wider than the CDN's widest built-in one, and no
+more than four times the addresses built in, plus a /16 or a /32. So
+Bunny, built in as single addresses, gets no range wider than a /30 or
+a /126. The last good list then stays, and the built-in ranges are never
+taken away. A list forged or cut short once cannot keep the CDN's own
+out: measured against those built in too, the real one is taken again.
 
 An address known from a fetched list only names the client with the
 proof, also before a worker has seen it. An address of your own in

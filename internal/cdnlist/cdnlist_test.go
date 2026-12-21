@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -194,14 +195,18 @@ func TestListsRefresh(t *testing.T) {
 		t.Fatalf("Status = %+v", st)
 	}
 
-	// A list that lost more than half is not taken; the last good one stays.
+	// A list that lost more than half of the last one is taken while it
+	// keeps half of those built in: a list only adds to them. (Less is a
+	// broken list: TestListsForgedNotForever.)
 	a.Store(ranges(1, 4))
 	l.Refresh(context.Background(), "one")
-	if n := l.Name(addr("11.1.0.9")); n != "one" {
-		t.Errorf("a shrunken list took the place of the last good one")
+	if st := l.Status(); st[0].Failed != "" || st[0].Fetched != 4 || l.Name(addr("11.1.0.9")) != "" {
+		t.Errorf("Status after a shorter list = %+v", st[0])
 	}
-	if st := l.Status(); !strings.Contains(st[0].Failed, "half") || st[0].Fetched != 10 {
-		t.Errorf("Status after a shrunken list = %+v", st[0])
+	a.Store(ranges(1, 10))
+	l.Refresh(context.Background(), "one")
+	if st := l.Status(); st[0].Failed != "" || st[0].Fetched != 10 {
+		t.Errorf("Status after it grew back = %+v", st[0])
 	}
 	// So is one that grew past twice as many.
 	a.Store(ranges(1, 31))
@@ -459,5 +464,191 @@ func TestListsBounded(t *testing.T) {
 	l.Refresh(context.Background())
 	if st := l.Status(); len(st[0].Failed) > 200 || !strings.Contains(st[0].Failed, "is no address") {
 		t.Errorf("reason of %d bytes: %.100s", len(st[0].Failed), st[0].Failed)
+	}
+}
+
+// A fetched list is bounded by the addresses it covers, not only by its
+// count: a CDN built in as single addresses cannot get /12s.
+func TestWithinSpace(t *testing.T) {
+	p := netip.MustParsePrefix
+	ps := func(s ...string) []netip.Prefix {
+		out := make([]netip.Prefix, len(s))
+		for i, x := range s {
+			out[i] = p(x)
+		}
+		return out
+	}
+	sixteens := func(n int) []netip.Prefix {
+		var out []netip.Prefix
+		for i := range n {
+			out = append(out, p(fmt.Sprintf("11.%d.0.0/16", 10+i)))
+		}
+		return out
+	}
+	built := ps("11.1.0.0/16", "2001:db8::/32")
+	for name, c := range map[string]struct {
+		built, got []netip.Prefix
+		err        string
+	}{
+		"as built":            {built, built, ""},
+		"two bits wider":      {built, ps("11.4.0.0/14", "2001:db8::/30"), ""},
+		"three bits wider":    {built, ps("11.8.0.0/13"), "wider than a /14"},
+		"IPv6 wider":          {built, ps("2001:db8::/29"), "wider than a /30"},
+		"five /16s":           {built, sixteens(5), ""},
+		"six /16s":            {built, sixteens(6), "addresses of IPv4"},
+		"single addresses":    {ps("11.1.0.1/32", "11.1.0.2/32"), ps("11.16.0.0/12"), "wider than a /30"},
+		"a few more":          {ps("11.1.0.1/32"), ps("11.1.0.0/30", "11.1.0.4/30"), ""},
+		"no IPv6 built in":    {ps("11.1.0.0/16"), ps("2001:db8::/32"), ""},
+		"no IPv6, a range":    {ps("11.1.0.0/16"), ps("2001:db8::/31"), "wider than a /32"},
+		"no IPv6, two /32s":   {ps("11.1.0.0/16"), ps("2001:db8::/32", "2001:db9::/32"), "addresses of IPv6"},
+		"no IPv4, a /15":      {ps("2001:db8::/32"), ps("11.2.0.0/15"), "wider than a /16, the most a list may hold of IPv4, of which none is built in"},
+		"nested counts twice": {built, ps("11.4.0.0/14", "11.4.0.0/16", "11.9.0.0/16"), "addresses of IPv4"},
+		"IPv4 fine, IPv6 not": {built, ps("11.4.0.0/14", "2001:db8::/29"), "wider than a /30"},
+		"no IPv4 built in":    {ps("2001:db8::/32"), ps("11.1.0.0/16"), ""},
+	} {
+		err := withinSpace(c.got, c.built)
+		switch {
+		case c.err == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)):
+			t.Errorf("%s: %v, want %q", name, err, c.err)
+		}
+	}
+	// Single addresses up to four times the space built in and a /16.
+	var many []netip.Prefix
+	for i := range 4*2 + 1<<16 + 1 {
+		many = append(many, netip.PrefixFrom(netip.AddrFrom4([4]byte{11, byte(20 + i>>16), byte(i >> 8), byte(i)}), 32))
+	}
+	two := ps("11.1.0.1/32", "11.1.0.2/32")
+	if err := withinSpace(many[:len(many)-1], two); err != nil {
+		t.Error(err)
+	}
+	if err := withinSpace(many, two); err == nil || !strings.Contains(err.Error(), "65545 addresses of IPv4, more than the 65544") {
+		t.Errorf("one address too many: %v", err)
+	}
+}
+
+// The forged list of the audit: a CDN built in as single addresses, a
+// download of /12s, refused by Refresh and by Load.
+func TestListsSpaceRefused(t *testing.T) {
+	var twelves strings.Builder
+	for i := range 20 {
+		fmt.Fprintf(&twelves, "%d.0.0.0/12\n", 20+i)
+	}
+	srv, _ := lists(t, map[string]*atomic.Value{"/a": val(twelves.String())})
+	var built []netip.Prefix
+	for i := range 20 {
+		built = append(built, netip.MustParsePrefix(fmt.Sprintf("11.1.0.%d/32", i+1)))
+	}
+	l := testLists(t, srv, "", map[string][]netip.Prefix{"one": built}, "one")
+	l.Refresh(context.Background())
+	if st := l.Status(); !strings.Contains(st[0].Failed, "wider than a /30") || st[0].Fetched != 0 {
+		t.Errorf("a list of /12s: %+v", st[0])
+	}
+	if n := l.Name(netip.MustParseAddr("21.1.2.3")); n != "" {
+		t.Errorf("Name = %q", n)
+	}
+	f := filepath.Join(t.TempDir(), "cache.json")
+	if err := os.WriteFile(f, []byte(`{"one":{"prefixes":["20.0.0.0/12","21.0.0.0/12","22.0.0.0/12"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := testLists(t, srv, f, map[string][]netip.Prefix{"one": built}, "one").Load(); err == nil || !strings.Contains(err.Error(), "wider than a /30") {
+		t.Errorf("Load: %v", err)
+	}
+}
+
+// A forged list taken once does not keep the CDN's own out: a list may
+// lose ranges down to half of those built in, not only of the last list.
+func TestListsForgedNotForever(t *testing.T) {
+	var forged strings.Builder
+	for i := range 50 {
+		fmt.Fprintf(&forged, "31.%d.0.0/30\n", i)
+	}
+	a := val(forged.String())
+	srv, _ := lists(t, map[string]*atomic.Value{"/a": a})
+	var built []netip.Prefix
+	for i := range 20 {
+		built = append(built, netip.MustParsePrefix(fmt.Sprintf("11.1.0.%d/32", i+1)))
+	}
+	l := testLists(t, srv, "", map[string][]netip.Prefix{"one": built}, "one")
+	l.Refresh(context.Background())
+	if st := l.Status(); st[0].Failed != "" || st[0].Fetched != 50 {
+		t.Fatalf("the forged list: %+v", st[0])
+	}
+	a.Store(ranges(1, 20))
+	l.Refresh(context.Background())
+	if st := l.Status(); st[0].Failed != "" || st[0].Fetched != 20 || l.Name(netip.MustParseAddr("31.7.0.2")) != "" {
+		t.Errorf("the CDN's own list after a forged one: %+v", st[0])
+	}
+	// Less than half of those built in is still a broken list.
+	a.Store(ranges(1, 9))
+	l.Refresh(context.Background())
+	if st := l.Status(); !strings.Contains(st[0].Failed, "half") || st[0].Fetched != 20 {
+		t.Errorf("9 of 20: %+v", st[0])
+	}
+	// Grown past those built in, cut short, grown back: each is taken.
+	for _, n := range []int{40, 10, 40} {
+		a.Store(ranges(1, n))
+		l.Refresh(context.Background())
+		if st := l.Status(); st[0].Failed != "" || st[0].Fetched != n {
+			t.Errorf("%d after the last: %+v", n, st[0])
+		}
+	}
+	// Below half of the shorter: refused, with a longer last list too.
+	a.Store(ranges(1, 50))
+	l.Refresh(context.Background())
+	a.Store(ranges(1, 9))
+	l.Refresh(context.Background())
+	if st := l.Status(); !strings.Contains(st[0].Failed, "half") || st[0].Fetched != 50 {
+		t.Errorf("9 after 50, 20 built in: %+v", st[0])
+	}
+}
+
+func TestGuardBuiltIn(t *testing.T) {
+	for _, c := range []struct {
+		now, before, built int
+		ok                 bool
+	}{
+		{10, 40, 20, true},  // half of those built in
+		{9, 40, 20, false},  // less
+		{90, 10, 40, true},  // twice those built in and ten
+		{91, 10, 40, false}, // more
+		{10, 20, 0, true},   // none built in: Guard
+		{9, 20, 0, false},
+	} {
+		if err := GuardBuiltIn(c.now, c.before, c.built); (err == nil) != c.ok {
+			t.Errorf("GuardBuiltIn(%d, %d, %d) = %v", c.now, c.before, c.built, err)
+		}
+	}
+}
+
+// One CDN's cached list refused leaves the others' taken.
+func TestListsLoadKeepsTheOthers(t *testing.T) {
+	srv, _ := lists(t, nil)
+	p := netip.MustParsePrefix
+	builtIn := map[string][]netip.Prefix{"one": {p("11.1.0.0/24")}, "two": {p("11.2.0.0/24")}}
+	f := filepath.Join(t.TempDir(), "cache.json")
+	body := `{"one":{"prefixes":["10.0.0.0/8","11.1.0.1/32","11.1.0.2/32"]},"two":{"prefixes":["11.2.0.1/32","11.2.0.2/32","11.2.0.3/32"]}}`
+	if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := testLists(t, srv, f, builtIn, "one", "two")
+	if err := l.Load(); err == nil || !strings.Contains(err.Error(), "one:") {
+		t.Errorf("Load: %v", err)
+	}
+	if n := l.Name(netip.MustParseAddr("11.2.0.2")); n != "two" {
+		t.Errorf("Name = %q, want two", n)
+	}
+	if n := l.Name(netip.MustParseAddr("11.1.0.1")); n != "" {
+		t.Errorf("the refused list: Name = %q", n)
+	}
+}
+
+func TestCount(t *testing.T) {
+	if got := count(big.NewInt(65544)); got != "65544" {
+		t.Error(got)
+	}
+	if got := count(new(big.Int).Lsh(big.NewInt(1), 96)); got != "about 2^96.0" {
+		t.Error(got)
 	}
 }

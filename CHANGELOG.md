@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `proxy_lists`: a fetched CDN list was bounded by its number of ranges only, so a list forged on its way could hold thousands of /12s for a CDN built in as single addresses (Bunny) and make most of the IPv4 space a CDN's, which tempeh then never bans, reports or lets an MCP client ban. A list is now also bounded by the addresses it covers, per family: no range more than two bits wider than the CDN's widest built-in one, and no more than four times the addresses built in, plus a /16 or a /32. The same checks apply to the cache at a start, where one CDN's list refused no longer keeps the others' out. A list forged or cut short once also no longer keeps the CDN's own out for ever: how much a list may shrink or grow in one refresh is now measured against the last list and the ranges built in, the shorter for shrinking, the longer for growing.
 - The documentation image and the nginx setup.sh writes run nginx 1.31.11, the example compose file's demo upstream nginx 1.30.9: the December releases, which fix six CVEs (among them a use-after-free while a request body is discarded).
 
 ## [0.48.0] - 2026-12-21
