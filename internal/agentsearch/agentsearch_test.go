@@ -278,6 +278,57 @@ func TestSearchForCountKeepsRefusedWords(t *testing.T) {
 	if got := urls(with.SearchFor("welcome zebracode", 1, allow)); got != "https://x.example.com/pub/two" {
 		t.Errorf("n=1: %s", got)
 	}
+	// A large index leaves its common words out where the query has
+	// others: a rare word only on refused pages must not take them out.
+	big := func(refused string) *Index {
+		var chunks []Chunk
+		for i := range 1200 {
+			chunks = append(chunks, Chunk{URL: fmt.Sprintf("https://x.example.com/pub/%d", i), Text: fmt.Sprintf("the page %d of the shop", i)})
+		}
+		return Build(append(chunks, Chunk{URL: "https://x.example.com/internal/a", Text: refused}))
+	}
+	with, without = big("the zebracode"), big("the otherword")
+	for _, q := range []string{"the zebracode", "zebracode the"} {
+		for _, n := range []int{1, 10, MaxHits} {
+			a, b := with.SearchFor(q, n, allow), without.SearchFor(q, n, allow)
+			if len(a) != n || urls(a) != urls(b) {
+				t.Errorf("%q n=%d: %d results %s with the word, %s without", q, n, len(a), urls(a), urls(b))
+			}
+		}
+	}
+	// Only common words and the guessed one: every word scores either
+	// way, so a word surely absent answers as the guessed one does.
+	tf := func(refused string) *Index {
+		var chunks []Chunk
+		for i := range 1200 {
+			chunks = append(chunks, Chunk{URL: fmt.Sprintf("https://x.example.com/pub/%d", i),
+				Text: strings.Repeat("the ", 1+i%3) + strings.Repeat("and ", 1+(i/3)%3) + fmt.Sprintf("page %d", i)})
+		}
+		return Build(append(chunks, Chunk{URL: "https://x.example.com/internal/a", Text: refused}))
+	}
+	live := tf("zebracode")
+	for n := 1; n <= MaxHits; n++ {
+		a, b := live.SearchFor("the and zebracode", n, allow), live.SearchFor("the and xqzvnothing", n, allow)
+		if urls(a) != urls(b) {
+			t.Errorf("n=%d: %s for the guessed word, %s for one in no piece", n, urls(a), urls(b))
+		}
+		if c := tf("otherword").SearchFor("the and zebracode", n, allow); urls(a) != urls(c) {
+			t.Errorf("n=%d: %s with the word, %s without", n, urls(a), urls(c))
+		}
+	}
+	// Rare words that find enough are answered alone, as before.
+	if got := with.SearchFor("the 7", 1, allow); len(got) != 1 || got[0].URL != "https://x.example.com/pub/7" {
+		t.Errorf("the 7: %v", urls(got))
+	}
+	// Too few: the rest from every word, none twice, the rare word's first.
+	got := with.SearchFor("the 7", MaxHits, allow)
+	seen := map[string]bool{}
+	for _, h := range got {
+		seen[h.URL] = true
+	}
+	if len(got) != MaxHits || len(seen) != MaxHits || got[0].URL != "https://x.example.com/pub/7" {
+		t.Errorf("the 7, %d: %s", MaxHits, urls(got))
+	}
 }
 
 // Where the best few chunks are all on pages the asker may not read,

@@ -75,10 +75,12 @@ client already solved counts here as it does on the page itself.
 So how many results a client gets does not tell it whether a few pages
 it may not read hold a word it guessed. An answer gives no score, as
 BM25 reckons over the whole site. A query counts its first 16 words,
-whether the site has them or not. Some traces stay: a query whose best
-matches are more than 32 pages the client may not read gets fewer
-results, the order of the results comes from the whole site, and on a
-large site a word in more than half its pieces counts for little.
+whether the site has them or not. Some traces stay: an answer is cut
+short once 32 pages are judged, those the client may read included, so
+one whose best matches are some 30 pages it may not read gets fewer
+results; the order of the results comes from the whole site; and a
+word on pages it may not read costs a dry run of the rules for each,
+which takes time.
 
 ## The crawl
 
@@ -157,6 +159,12 @@ by each pair of characters in a row, so a word of two finds its text. In
 a large index (a thousand pieces and more), a word that stands in more
 than half of them says little of any and is left out of the score, unless
 the query has no other: a query of common words stays cheap to answer.
+The search for agents goes further, as an answer there must not change
+with what pages a client may not read hold. Where the other words find
+too few pieces a client may read, its answer is scored again with
+every word and fills up from there, and a query of common words alone
+is scored with every one of them. So a word only on pages it may not
+read can neither empty the answer nor change which common words count.
 
 ## What it holds
 

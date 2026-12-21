@@ -169,39 +169,66 @@ const searchJudged = 32
 // asker's: how many results a query gets does not tell whether a few
 // pages the asker may not read hold its words. allow is asked once a
 // page, and nil allows every one.
+//
+// Where Search leaves the common words of a large index out and the rare
+// ones find fewer than n chunks the asker may read, SearchFor scores
+// again with every word and goes on, under the same budget: otherwise a
+// rare word only on refused pages would take the common ones out of the
+// query, and the answer be empty where it is full without that word.
 func (ix *Index) SearchFor(q string, n int, allow func(page string) bool) []Hit {
 	if allow == nil {
 		return ix.Search(q, n)
 	}
 	n = max(1, min(n, MaxHits))
 	pages := map[string]bool{}
-	// The best few first, as they mostly do; every match where they do
-	// not, the pages judged then not judged again.
-	scores, touched := ix.score(q)
-	for _, k := range []int{4 * n, 0} {
-		best := ix.pick(scores, touched, k)
-		var hits []Hit
-		for _, i := range best {
-			page := ix.Chunks[i].URL
-			ok, asked := pages[page]
-			if !asked {
-				if len(pages) == searchJudged {
-					return hits
+	given := map[int32]bool{}
+	var hits []Hit
+	// walk adds the chunks allowed of one scoring, best first; it reports
+	// whether the answer is done (n hits, or the budget spent).
+	walk := func(scores []float64, touched []int32) bool {
+		// The best few first, as they mostly do; every match where they
+		// do not, the pages judged then not judged again.
+		for _, k := range []int{4 * n, 0} {
+			best := ix.pick(scores, touched, k)
+			for _, i := range best {
+				if given[i] {
+					continue
 				}
-				ok = allow(page)
-				pages[page] = ok
+				page := ix.Chunks[i].URL
+				ok, asked := pages[page]
+				if !asked {
+					if len(pages) == searchJudged {
+						return true
+					}
+					ok = allow(page)
+					pages[page] = ok
+				}
+				if ok {
+					given[i] = true
+					if hits = append(hits, ix.hit(i, scores)); len(hits) == n {
+						return true
+					}
+				}
 			}
-			if ok {
-				if hits = append(hits, ix.hit(i, scores)); len(hits) == n {
-					return hits
-				}
+			if len(best) < k || k == 0 { // every chunk that matches
+				return false
 			}
 		}
-		if len(best) < k || k == 0 { // every chunk that matches
-			return hits
-		}
+		return false
 	}
-	return nil
+	// A query of common words only scores every one of them here: the
+	// rarest alone would be scored where the guessed word is in no piece,
+	// every word where it is only on refused pages.
+	scores, touched, dropped, fellBack := ix.score(q, false)
+	if fellBack && dropped { // one common word alone: scored already
+		scores, touched, dropped, _ = ix.score(q, true)
+	}
+	if walk(scores, touched) || !dropped {
+		return hits
+	}
+	scores, touched, _, _ = ix.score(q, true)
+	walk(scores, touched)
+	return hits
 }
 
 // rank is the best n chunks for q (Search), n not bounded here.
@@ -227,14 +254,18 @@ func (ix *Index) hit(i int32, scores []float64) Hit {
 // order is the chunks that match q, best first, at most n (0: every one),
 // and the score of each chunk.
 func (ix *Index) order(q string, n int) ([]int32, []float64) {
-	scores, touched := ix.score(q)
+	scores, touched, _, _ := ix.score(q, false)
 	return ix.pick(scores, touched, n), scores
 }
 
 // score is the BM25 score of each chunk for q, and the chunks that match.
-func (ix *Index) score(q string) ([]float64, []int32) {
+// Unless every, the common terms of a large index are left out where the
+// query has others (Search); dropped reports whether any was, fellBack
+// whether the query had only common terms and the rarest alone was
+// scored.
+func (ix *Index) score(q string, every bool) (scores []float64, touched []int32, dropped, fellBack bool) {
 	if ix == nil || len(ix.Chunks) == 0 {
-		return nil, nil
+		return nil, nil, false, false
 	}
 	if len(q) > maxQuery {
 		q = q[:maxQuery]
@@ -256,7 +287,7 @@ func (ix *Index) score(q string) ([]float64, []int32) {
 		}
 	}
 	common := len(ix.Chunks) / 2
-	if len(ix.Chunks) < 1000 {
+	if len(ix.Chunks) < 1000 || every {
 		common = len(ix.Chunks) // a small index: every term, as it costs nothing
 	}
 	var rare []string
@@ -266,12 +297,13 @@ func (ix *Index) score(q string) ([]float64, []int32) {
 		}
 	}
 	if len(rare) == 0 && len(terms) > 0 {
+		fellBack = true
 		sort.Slice(terms, func(i, j int) bool { return len(ix.terms[terms[i]]) < len(ix.terms[terms[j]]) })
 		rare = terms[:1]
 	}
+	dropped = len(rare) < len(terms)
 	N := float64(len(ix.Chunks))
-	scores := make([]float64, len(ix.Chunks))
-	var touched []int32
+	scores = make([]float64, len(ix.Chunks))
 	for _, t := range rare {
 		ps := ix.terms[t]
 		idf := math.Log(1 + (N-float64(len(ps))+0.5)/(float64(len(ps))+0.5))
@@ -284,7 +316,7 @@ func (ix *Index) score(q string) ([]float64, []int32) {
 			scores[p.chunk] += idf * tf * (k1 + 1) / (tf + k1*(1-b+b*l/ix.avg))
 		}
 	}
-	return scores, touched
+	return scores, touched, dropped, fellBack
 }
 
 // pick is the best n of the chunks touched, by their scores; 0: every
