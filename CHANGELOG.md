@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-21
+
 ### Added
 
 - The dashboard, its sign-in and the consent page for MCP clients speak Spanish, French and simplified Chinese besides English and German. The browser's `Accept-Language` picks the first of them it lists; Chinese in its traditional script is not served. The account menu lists each language by its flag and its own name.
@@ -3681,7 +3683,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.47.1...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.48.0...HEAD
+[0.48.0]: https://github.com/0x3e4/tempeh/compare/v0.47.1...v0.48.0
 [0.47.1]: https://github.com/0x3e4/tempeh/compare/v0.47.0...v0.47.1
 [0.47.0]: https://github.com/0x3e4/tempeh/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/0x3e4/tempeh/compare/v0.45.0...v0.46.0
