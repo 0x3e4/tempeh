@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -52,8 +53,15 @@ const (
 // goroutine (the reverse proxy reads the body on its own).
 //
 // Multipart bodies are read the way PHP reads them, which is more lenient
-// than RFC 7578: a boundary is "\n--boundary" anywhere, with or without a
-// CR, and everything after it, the last one included, is parsed as a part.
+// than RFC 7578: a boundary is "--boundary" at the start of any line, with
+// or without a CR, and everything after it, the last one included, is
+// parsed as a part. The empty line that ends a part's headers also starts
+// a line, so a boundary right after it opens the next part, as PHP's
+// find_boundary reads it line by line. Where PHP, Go, busboy and Werkzeug
+// would read a body differently, it is refused, as tempeh cannot follow
+// each: a boundary anywhere but right after an LF, a line that starts
+// with the boundary and goes on with anything but "--", odd part header
+// lines (headerLine) and a part they would name differently (disposition).
 // Parsing more strictly than the backend would let a body hide parts from
 // the limits.
 type Inspector struct {
@@ -69,15 +77,20 @@ type Inspector struct {
 	formSize      int64
 
 	// multipart
-	delim    []byte // "\n--" + boundary
+	delim    []byte // "--" + boundary
 	state    mpState
 	buf      []byte // bytes not consumed yet
 	line     []byte // header line so far
 	hdrSize  int    // header bytes of the current part
 	hdrLines int
 	cd       []byte // the part's Content-Disposition value (the first one)
+	ctype    []byte // its Content-Type value (the first one)
+	after    bool   // the part is after the closing boundary
+	formData bool   // multipart/form-data, which Werkzeug parses
+	crlf     bool   // its boundary line ended in CRLF
 	inCD     bool   // the last header line was that Content-Disposition
 	isValue  bool   // the current part is a form value, not a file
+	lead     bool   // buf starts with the LF that ended the part's headers
 
 	// urlencoded; JSON keys
 	name    []byte
@@ -111,6 +124,7 @@ func NewInspector(h http.Header, length int64, lim *Limits) *Inspector {
 	in.info.Length = length
 	ct := h.Get("Content-Type")
 	in.info.Type = typeOf(ct)
+	in.formData = mediaType(ct) == "multipart/form-data"
 	if lim.Mode == Off {
 		return in
 	}
@@ -136,7 +150,7 @@ func NewInspector(h http.Header, length int64, lim *Limits) *Inspector {
 			in.fail("multipart_boundary", "multipart boundary that backends read differently (%s)", short(b))
 		case ok:
 			in.kind = multipart
-			in.delim = []byte("\n--" + b)
+			in.delim = []byte("--" + b)
 			in.buf = []byte{'\n'} // the body may start with a boundary
 		}
 	case "json":
@@ -294,7 +308,7 @@ func (in *Inspector) fail(limit, format string, args ...any) {
 	if in.err == nil {
 		in.err = &Violation{Limit: limit, Detail: fmt.Sprintf(format, args...)}
 	}
-	in.buf, in.line, in.name, in.cd = nil, nil, nil, nil
+	in.buf, in.line, in.name, in.cd, in.ctype = nil, nil, nil, nil, nil
 }
 
 func (in *Inspector) checkFormSize() {
@@ -393,40 +407,90 @@ func (in *Inspector) multipart(p []byte) {
 	for in.err == nil && len(b) > 0 {
 		switch in.state {
 		case stContent:
-			i := bytes.Index(b, in.delim)
-			if i < 0 {
-				// Keep what could be the start of a boundary.
-				if keep := len(in.delim) - 1; len(b) > keep {
+			// b starts with the byte before any boundary it holds: the LF
+			// the body is read after, the LF that ended the headers, or
+			// what was kept below.
+			j := bytes.Index(b, in.delim)
+			if j < 0 {
+				// Keep what could be a boundary, and the two bytes before it.
+				if keep := len(in.delim) + 1; len(b) > keep {
 					in.content(len(b) - keep)
 					b = b[len(b)-keep:]
 				}
 				in.buf = append(in.buf[:0], b...)
 				return
 			}
-			in.content(i)
-			b = b[i+len(in.delim):]
+			// PHP cuts a line at 5120 bytes and reads the preamble and some
+			// parts line by line, Werkzeug takes a CR or nothing before a
+			// boundary in places: one only after an LF is read alike.
+			if j == 0 || b[j-1] != '\n' {
+				in.fail("multipart_boundary", "multipart boundary in the middle of a line")
+				break
+			}
+			// Right after the headers of a named part: PHP reads its content
+			// up to the next "\n--boundary", Go and the rest take this one.
+			// No client sends a part without the line break before it.
+			if j == 1 && in.lead && in.cd != nil {
+				in.fail("multipart_boundary", "multipart boundary right after a part's headers")
+				break
+			}
+			// A part opened with CRLF ends at CRLF for Go and busboy: before an
+			// LF alone they read on, PHP and the rest stop. The part's own
+			// lines are read strictly; the empty line after its headers had
+			// its CR checked there.
+			if in.crlf && !in.after && !(j == 1 && in.lead) && (j < 2 || b[j-2] != '\r') {
+				in.fail("multipart_boundary", "multipart boundary after a line break unlike its part's")
+				break
+			}
+			in.content(j - 1)
+			b = b[j+len(in.delim):]
 			in.newPart()
 			in.state = stBoundary
 		case stBoundary, stHeaders:
 			i := bytes.IndexByte(b, '\n')
+			// The line's length first, its bytes then: fed whole or byte by
+			// byte, the same limit breaks.
 			if i < 0 {
-				in.header(len(b))
-				if in.state == stHeaders && in.err == nil {
+				if in.longLine(len(in.line) + len(b)); in.err == nil {
+					in.header(len(b))
+				}
+				if in.err == nil {
 					in.line = append(in.line, b...)
 				}
 				b = nil
 				break
 			}
-			in.header(i + 1)
+			if in.longLine(len(in.line) + i); in.err == nil {
+				in.header(i + 1)
+			}
 			if in.err != nil {
 				break
 			}
+			line := append(in.line, b[:i]...)
+			in.line = line[:0]
+			cr := bytes.HasSuffix(line, []byte{'\r'})
+			if cr {
+				line = line[:len(line)-1]
+			}
 			if in.state == stBoundary {
-				in.state = stHeaders // whatever follows the boundary on its line is ignored
+				// "--boundary" alone opens a part, "--boundary--" closes the
+				// body (and is read as a part too, as PHP reads past it).
+				if len(line) > 0 && string(line) != "--" {
+					in.fail("multipart_boundary", "multipart line that starts with the boundary and goes on (%s)", short(string(line)))
+					break
+				}
+				in.after, in.crlf = len(line) > 0, cr
+				in.state = stHeaders
 			} else {
-				line := append(in.line, b[:i]...)
-				in.headerLine(bytes.TrimSuffix(line, []byte{'\r'}))
-				in.line = line[:0]
+				in.headerLine(line, cr)
+				if in.state == stContent {
+					// The LF that ended the headers starts the content's
+					// first line: a boundary right after it is at a line
+					// start.
+					b = b[i:]
+					in.lead = true
+					continue
+				}
 			}
 			b = b[i+1:]
 		}
@@ -436,8 +500,23 @@ func (in *Inspector) multipart(p []byte) {
 	}
 }
 
+// maxHeaderLine is the longest line of a part's headers. PHP reads them
+// in a buffer of 5120 bytes and takes a longer line for two: what is
+// past the cut would be a header of its own to PHP alone.
+const maxHeaderLine = 4 << 10
+
+func (in *Inspector) longLine(n int) {
+	if n > maxHeaderLine {
+		in.fail("multipart_header", "multipart header line longer than %s", human(maxHeaderLine))
+	}
+}
+
 // content accounts for n bytes of part content.
 func (in *Inspector) content(n int) {
+	if in.lead && n > 0 {
+		n-- // the LF that ended the headers is no content
+		in.lead = false
+	}
 	if in.isValue {
 		in.formSize += int64(n)
 		in.checkFormSize()
@@ -445,7 +524,7 @@ func (in *Inspector) content(n int) {
 }
 
 func (in *Inspector) newPart() {
-	in.hdrSize, in.hdrLines, in.cd, in.inCD, in.isValue = 0, 0, nil, false, false
+	in.hdrSize, in.hdrLines, in.cd, in.ctype, in.inCD, in.isValue, in.lead = 0, 0, nil, nil, false, false, false
 }
 
 // header accounts for n bytes of a part's header block.
@@ -457,8 +536,35 @@ func (in *Inspector) header(n int) {
 }
 
 // headerLine handles one header line of a part, as PHP's
-// multipart_buffer_headers does.
-func (in *Inspector) headerLine(line []byte) {
+// multipart_buffer_headers does; cr is whether a CR ended it.
+//
+// Before the closing boundary every parser reads the headers, and each
+// reads odd lines its own way: Werkzeug ends a line at a lone CR and
+// strips white space before the colon, PHP stops at a NUL, takes a line
+// without a colon for more of the header before, and sees the empty line
+// in "\n\r\n" that Werkzeug does not. Such lines are refused there.
+// After it only PHP goes on, and its reading is followed.
+func (in *Inspector) headerLine(line []byte, cr bool) {
+	// A boundary among the headers: a line start to every parser, which
+	// the closing boundary must not hide from the strict reading above.
+	if bytes.HasPrefix(line, in.delim) {
+		in.fail("multipart_boundary", "multipart boundary among a part's headers")
+		return
+	}
+	strict := !in.after
+	if strict {
+		switch {
+		case cr != in.crlf:
+			in.fail("multipart_header", "multipart part whose lines end differently")
+		case bytes.IndexByte(line, '\r') >= 0:
+			in.fail("multipart_header", "CR inside a multipart header line")
+		case bytes.IndexByte(line, 0) >= 0:
+			in.fail("multipart_header", "NUL in a multipart header line")
+		}
+		if in.err != nil {
+			return
+		}
+	}
 	if i := bytes.IndexByte(line, 0); i >= 0 {
 		line = line[:i] // PHP works on C strings
 	}
@@ -473,8 +579,12 @@ func (in *Inspector) headerLine(line []byte) {
 		return
 	}
 	// A line starting with white space, or without a colon, continues the
-	// previous header.
+	// previous header for PHP.
 	key, value, isHeader := bytes.Cut(line, []byte{':'})
+	if strict && (isSpace(line[0]) || !isHeader || len(key) == 0 || !tokenOnly(string(key))) {
+		in.fail("multipart_header", "multipart header line that backends read differently (%s)", short(string(line)))
+		return
+	}
 	if isSpace(line[0]) || !isHeader {
 		if in.inCD {
 			in.cd = append(in.cd, line...)
@@ -482,31 +592,119 @@ func (in *Inspector) headerLine(line []byte) {
 		return
 	}
 	in.inCD = false
-	if in.cd == nil && bytes.EqualFold(key, []byte("Content-Disposition")) {
-		in.cd = append([]byte{}, bytes.TrimLeftFunc(value, func(r rune) bool { return r < 0x80 && isSpace(byte(r)) })...)
+	trimmed := bytes.TrimLeftFunc(value, func(r rune) bool { return r < 0x80 && isSpace(byte(r)) })
+	// PHP compares the key with strcasecmp, ASCII only: a key that matches
+	// only under Unicode folding ("Content-Diſposition", U+017F) is another
+	// header to PHP and must not hide the real one.
+	switch {
+	case asciiFoldEqual(string(key), "content-disposition"):
+		if in.cd != nil {
+			// PHP takes the first, Werkzeug and others may take the last.
+			if strict {
+				in.fail("multipart_header", "multipart part with two Content-Disposition headers")
+			}
+			return
+		}
+		in.cd = append([]byte{}, trimmed...)
 		in.inCD = true
+	case asciiFoldEqual(string(key), "content-type"):
+		if in.ctype != nil && strict {
+			in.fail("multipart_header", "multipart part with two Content-Type headers")
+			return
+		}
+		if in.ctype == nil {
+			in.ctype = append([]byte{}, trimmed...)
+		}
 	}
 }
 
 func (in *Inspector) endHeaders() {
 	in.state = stContent
+	strict := !in.after
 	if in.cd == nil {
-		return // no Content-Disposition: PHP ignores the part
+		// PHP skips the part; Werkzeug refuses a form, others skip it or
+		// read it otherwise. Parts of multipart/related have none.
+		if strict && in.formData {
+			in.fail("multipart_header", "multipart part without Content-Disposition")
+		}
+		return
 	}
-	name, hasName, hasFile := disposition(string(in.cd))
+	cd := string(in.cd)
+	d := disposition(cd)
+	if strict && d.odd != "" {
+		in.fail("multipart_disposition", "multipart part that backends name differently: %s (%s)", d.odd, short(cd))
+		return
+	}
+	// A file to any of them counts as one: to busboy and Werkzeug also a
+	// part with only filename* (PHP: a value), to busboy one of type
+	// application/octet-stream. Go and busboy keep an empty filename=""
+	// as a value, so its content counts as form data too.
+	octet, _, _ := strings.Cut(string(in.ctype), ";")
+	file := d.hasFile || d.fileStar || asciiFoldEqual(strings.TrimSpace(octet), "application/octet-stream")
 	switch {
-	case hasFile:
-		in.field(name, true)
-	case hasName:
-		in.field(name, false)
-		in.isValue = true
+	case file:
+		in.field(d.name, true)
+	case d.hasName:
+		in.field(d.name, false)
 	}
+	in.isValue = d.hasName && !d.hasFile || d.hasFile && d.fileName == ""
+	if in.err != nil || !strict {
+		return
+	}
+	// Go's mime (and Werkzeug) also read RFC 2231 parameters and escapes
+	// their own way: a part Go names, or takes for a file, otherwise than
+	// PHP is another field to each, so it cannot be inspected. Go skips a
+	// part it cannot parse; Werkzeug reads any disposition type.
+	if _, p, err := mime.ParseMediaType(cd); err == nil {
+		// An empty filename* overrides filename for Go: a value to it.
+		if f, ok := p["filename"]; ok && f == "" {
+			in.isValue = true
+		}
+		goName, named := p["name"]
+		_, goFile := p["filename"]
+		if named && (!d.hasName || goName != d.name || goFile != (d.hasFile || d.fileStar)) {
+			in.fail("multipart_disposition", "multipart part that backends name differently (%s)", short(cd))
+		}
+	}
+}
+
+// asciiFoldEqual reports whether s equals the lower-case ASCII word,
+// folding only A-Z as C's strcasecmp does.
+func asciiFoldEqual(s, lower string) bool {
+	if len(s) != len(lower) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// disp is a Content-Disposition value as disposition reads it.
+type disp struct {
+	name     string
+	hasName  bool
+	hasFile  bool   // filename, as PHP reads it
+	fileName string // its value
+	fileStar bool   // filename* (RFC 2231), which PHP does not read
+	odd      string // why backends would name the part differently
 }
 
 // disposition reads the name and filename parameters of a
 // Content-Disposition value like PHP: quotes with backslash escapes, the
-// last occurrence of a parameter wins, keys compared without case.
-func disposition(cd string) (name string, hasName, hasFile bool) {
+// last occurrence of a parameter wins, keys compared without case (ASCII
+// only, as strcasecmp). It notes what others read otherwise: name* in
+// any charset (Werkzeug), a parameter given twice (busboy takes the
+// first), a key with white space in it.
+func disposition(cd string) disp {
+	var d disp
+	names, files := 0, 0
 	for cd != "" {
 		var pair string
 		pair, cd = getword(cd, ';')
@@ -515,14 +713,107 @@ func disposition(cd string) (name string, hasName, hasFile bool) {
 			continue
 		}
 		key, value := getword(pair, '=')
-		switch strings.ToLower(key) {
-		case "name":
-			name, hasName = getwordConf(value), true
-		case "filename":
-			hasFile = true
+		k := strings.ToLower(asciiOnly(key))
+		// PHP honours quotes in a parameter's name too: what they hold is
+		// more of the name to PHP, more parameters to Werkzeug. A quote can
+		// hide only a ; or a =, neither of which a token holds.
+		if !tokenOnly(key) {
+			if d.odd == "" {
+				d.odd = "a parameter name that is no token"
+			}
+			continue
+		}
+		if quotesApart(value) {
+			if d.odd == "" {
+				d.odd = "quotes the parsers end apart"
+			}
+			continue
+		}
+		// Werkzeug wants the value right after the =: name= "x" is no
+		// parameter to it, and a file is a value.
+		if value != "" && isSpace(value[0]) {
+			if d.odd == "" {
+				d.odd = "white space after a parameter's ="
+			}
+			continue
+		}
+		// PHP quotes with ', Werkzeug and Go do not: a ; or a parameter
+		// inside is another to them. An RFC 2231 value (utf-8''a.txt)
+		// holds two, and nothing PHP would read as more.
+		if strings.Contains(k, "*") && strings.ContainsAny(value, ";\"") || !strings.Contains(k, "*") && singleQuote(pair) {
+			if d.odd == "" {
+				d.odd = "a single quote outside double quotes"
+			}
+			continue
+		}
+		switch {
+		case asciiFoldEqual(key, "name"):
+			d.name, d.hasName = getwordConf(value), true
+			names++
+			d.unquotedOdd(value)
+		case asciiFoldEqual(key, "filename"):
+			d.hasFile, d.fileName = true, getwordConf(value)
+			files++
+			d.unquotedOdd(value)
+		case strings.HasPrefix(k, "name*"):
+			d.odd = "name* (RFC 2231)"
+		case strings.HasPrefix(k, "filename*"):
+			d.fileStar = true
 		}
 	}
-	return name, hasName, hasFile
+	switch {
+	case d.odd != "":
+	case names > 1:
+		d.odd = "name given twice"
+	case files > 1:
+		d.odd = "filename given twice"
+	}
+	return d
+}
+
+// unquotedOdd notes an unquoted value that Werkzeug would cut short: it
+// ends one at the first byte that is no token character (/, =, @, {, a
+// space), PHP only at white space, Go errs or reads on.
+func (d *disp) unquotedOdd(value string) {
+	v := strings.TrimFunc(value, func(r rune) bool { return r < 0x80 && isSpace(byte(r)) })
+	if v == "" || v[0] == '"' || d.odd != "" {
+		return
+	}
+	for i := 0; i < len(v); i++ {
+		if !tchar(v[i]) {
+			d.odd = "an unquoted value with " + strconv.QuoteRune(rune(v[i]))
+			return
+		}
+	}
+}
+
+// singleQuote reports a ' outside a double-quoted string (with backslash
+// escapes).
+func singleQuote(cd string) bool {
+	in := false
+	for i := 0; i < len(cd); i++ {
+		switch c := cd[i]; {
+		case in && c == '\\':
+			i++
+		case c == '"':
+			in = !in
+		case !in && c == '\'':
+			return true
+		}
+	}
+	return false
+}
+
+// asciiOnly is s with every byte past ASCII made '?', so that lowering it
+// folds A-Z alone, as strcasecmp does.
+func asciiOnly(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 0x80 {
+			b[i] = '?'
+		}
+	}
+	return string(b)
 }
 
 // getword is PHP's php_ap_getword: s up to the first stop outside quotes,
@@ -569,8 +860,59 @@ func getwordConf(s string) string {
 	return b.String()
 }
 
+// quotesApart reports whether a parameter's value holds a double quote
+// that PHP and the rest read apart. PHP's getword opens a quoted run at a
+// quote anywhere and lets a backslash escape only a quote; Werkzeug, Go
+// and busboy read a quoted string only at the value's start and let a
+// backslash escape any byte (\\" ends one for them, not for PHP). A ; in
+// such a run is another parameter to one and not to the other, also where
+// PHP's run never closes and takes the rest of the header.
+func quotesApart(v string) bool {
+	v = strings.TrimLeftFunc(v, func(r rune) bool { return r < 0x80 && isSpace(byte(r)) })
+	if !strings.HasPrefix(v, `"`) {
+		return strings.Contains(v, `"`)
+	}
+	php, rfc := -1, -1
+	for i := 1; i < len(v); i++ {
+		if v[i] == '\\' {
+			i++
+		} else if v[i] == '"' {
+			rfc = i
+			break
+		}
+	}
+	for i := 1; i < len(v); i++ {
+		if v[i] == '\\' && i+1 < len(v) && v[i+1] == '"' {
+			i++
+		} else if v[i] == '"' {
+			php = i
+			break
+		}
+	}
+	return rfc < 0 || php != rfc || strings.Contains(v[rfc+1:], `"`)
+}
+
+// tokenOnly reports whether s holds only bytes of an HTTP token.
+func tokenOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !tchar(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
+}
+
+// mediaType is the media type of ct as typeOf reads it.
+func mediaType(ct string) string {
+	mt := strings.ToLower(trimSpaceLeft(ct))
+	if i := strings.IndexFunc(mt, func(r rune) bool { return r >= utf8.RuneSelf || r != '/' && !tchar(byte(r)) }); i >= 0 {
+		mt = mt[:i]
+	}
+	return mt
 }
 
 // typeOf classifies a Content-Type the way the most lenient backend picks
@@ -582,12 +924,7 @@ func isSpace(c byte) bool {
 // no token character nor '/'. Inspecting what PHP would not parse is
 // stricter for PHP and what keeps the others safe.
 func typeOf(ct string) string {
-	mt := trimSpaceLeft(ct)
-	mt = strings.ToLower(mt)
-	if i := strings.IndexFunc(mt, func(r rune) bool { return r >= utf8.RuneSelf || r != '/' && !tchar(byte(r)) }); i >= 0 {
-		mt = mt[:i]
-	}
-	switch {
+	switch mt := mediaType(ct); {
 	case mt == "application/x-www-form-urlencoded":
 		return "form"
 	case strings.HasPrefix(mt, "multipart/"):
@@ -674,18 +1011,35 @@ func MediaType(ct string) string { return typeOf(ct) }
 func Boundary(ct string) (b string, ok, two bool) {
 	_, params, err := mime.ParseMediaType(ct)
 	std := params["boundary"]
-	n, named := boundaryParams(ct)
-	php, phpOK := boundary(ct)
+	n, star, named := boundaryParams(ct)
+	// Werkzeug reads an unquoted value only as far as a token goes: Xy Z
+	// is Xy to it, Xy Z to PHP.
+	php, quoted, phpOK := boundary(ct)
 	switch {
 	case !phpOK && n == 0 && std == "":
 		return "", false, false
 	case !phpOK, n > 1,
 		n == 1 && named != php,
 		err == nil && std != "" && std != php,
-		trimSpaceLeft(php) != php || trimSpaceRight(php) != php:
+		trimSpaceLeft(php) != php || trimSpaceRight(php) != php,
+		php == "", star,
+		!bcharsOnly(php), !quoted && !tokenOnly(php):
 		return php, false, true
 	}
 	return php, true, false
+}
+
+// bcharsOnly reports whether b holds only RFC 2046's boundary characters.
+// Every client's boundary does; Werkzeug decodes %22 in a quoted one to a
+// quote, and a boundary that is another to it hides every part.
+func bcharsOnly(b string) bool {
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("'()+_,-./:=? ", c) >= 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // boundaryParams counts the parameters of ct named boundary or boundary*
@@ -693,7 +1047,7 @@ func Boundary(ct string) (b string, ok, two bool) {
 // them: names without case, spaces of any kind around them. value is the
 // last one's, its spaces and quotes taken off (a quoted value holding ';'
 // or ',' comes out cut, and so unlike PHP's: refused, not misread).
-func boundaryParams(ct string) (n int, value string) {
+func boundaryParams(ct string) (n int, star bool, value string) {
 	for i, p := range strings.FieldsFunc(ct, func(r rune) bool { return r == ';' || r == ',' }) {
 		if i == 0 {
 			continue // the media type
@@ -702,41 +1056,42 @@ func boundaryParams(ct string) (n int, value string) {
 		name = lowerASCII(trimSpaceRight(trimSpaceLeft(name)))
 		if name == "boundary" || strings.HasPrefix(name, "boundary*") {
 			n++
+			// RFC 2231: Werkzeug and Go decode it, PHP reads it raw.
+			star = star || name != "boundary"
 			value = trimSpaceRight(trimSpaceLeft(v))
 			if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
 				value = value[1 : len(value)-1]
 			}
 		}
 	}
-	return n, value
+	return n, star, value
 }
 
 // boundary extracts the multipart boundary like PHP's rfc1867 parser: the
 // first "boundary" (case-sensitive, else without case), then '=' and the
 // value, quoted or up to ',' or ';'.
-func boundary(ct string) (string, bool) {
+func boundary(ct string) (b string, quoted, ok bool) {
 	i := strings.Index(ct, "boundary")
 	if i < 0 {
 		i = strings.Index(lowerASCII(ct), "boundary")
 	}
 	if i < 0 {
-		return "", false
+		return "", false, false
 	}
-	_, b, ok := strings.Cut(ct[i:], "=")
-	if !ok {
-		return "", false
+	if _, b, ok = strings.Cut(ct[i:], "="); !ok {
+		return "", false, false
 	}
 	if strings.HasPrefix(b, `"`) {
 		end := strings.IndexByte(b[1:], '"')
 		if end < 0 {
-			return "", false
+			return "", false, false
 		}
-		return b[1 : 1+end], true
+		return b[1 : 1+end], true, true
 	}
 	if end := strings.IndexAny(b, ",;"); end >= 0 {
 		b = b[:end]
 	}
-	return b, true
+	return b, false, true
 }
 
 // lowerASCII lowercases ASCII letters only, so byte offsets stay valid.

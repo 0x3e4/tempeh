@@ -387,7 +387,6 @@ func TestPHPSessionRules(t *testing.T) {
 		{"phpsessid", true},
 		{"  PHPSESSID", true},
 		{"PHPSESSID[]", true},
-		{"PHPSESSID\x00x", true},
 		{"PHPSESSID_old", false},
 		{"my_PHPSESSID", false},
 	} {
@@ -395,6 +394,11 @@ func TestPHPSessionRules(t *testing.T) {
 		if m := findMatch(ev, "php-session-id-in-upload"); (m != nil) != c.blocked || c.blocked && resp.StatusCode != http.StatusForbidden {
 			t.Errorf("upload field %q: status %d, matched %v", c.name, resp.StatusCode, m != nil)
 		}
+	}
+	// A NUL in a part's headers, where PHP ends the name, is refused
+	// before any rule: the parsers read such a line apart.
+	if resp, ev := h.post("", mpType, multipartBody(part("title"), part("PHPSESSID\x00x")), false); resp.StatusCode != http.StatusForbidden || findMatch(ev, "limits.body.multipart_header") == nil {
+		t.Errorf("a NUL in a part's headers: status %d, %+v", resp.StatusCode, ev.Decision.Matches)
 	}
 	form := "application/x-www-form-urlencoded"
 	if _, ev := h.post("", form, []byte("PHPSESSID=abc&a=1"), false); findMatch(ev, "php-session-id-in-upload") != nil {

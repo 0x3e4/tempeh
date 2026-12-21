@@ -61,9 +61,13 @@ inspected to the end.
 
 tempeh parses bodies as leniently as the backend does:
 
-- Multipart bodies are read the way PHP reads them: a boundary with or
-  without CR, quoted parameters with backslash escapes, folded headers,
-  parts after the closing boundary.
+- Multipart bodies are read the way PHP reads them: a boundary at the
+  start of any line, with or without CR, quoted parameters with
+  backslash escapes, parts after the closing boundary. The empty line
+  that ends a part's headers starts a line too, so a part cannot hide
+  behind one without headers. Header names are compared in ASCII, as
+  PHP does: `Content-Diſposition` is another header, not the one PHP
+  reads.
 - The type is read up to the first character a media type cannot hold
   (`;`, `,`, space, tab, any other whitespace), as backends that trim
   the header read it: `application/xml<TAB>;x` is inspected as XML.
@@ -73,8 +77,42 @@ tempeh parses bodies as leniently as the backend does:
 - A multipart boundary that PHP and other parsers read differently is
   refused (`multipart_boundary`), because tempeh could not know which
   parts the backend sees. That is a second `boundary=`, a boundary PHP
-  misses or reads from another parameter, or a space PHP keeps at
-  either end. This is stricter than PHP, by design.
+  misses or reads from another parameter, a space PHP keeps at either
+  end, or a character RFC 2046 keeps out of boundaries (`%22` in a
+  quoted one is a quote to Werkzeug, and so another boundary). So is an
+  empty boundary, a `boundary*` (RFC 2231, decoded by Werkzeug and Go
+  only), and an unquoted one with more than a token holds: `Xy Z` is
+  `Xy` to Werkzeug. So is a line that starts with the boundary and goes on
+  (`--XyZjunk`, `--XyZ ` with a trailing space): PHP skips it, Go and
+  others read the line before as content. And so is a boundary anywhere
+  but right after a line break: PHP cuts a line at 5120 bytes and
+  Werkzeug takes a CR alone, or nothing in the preamble, before one.
+  A part that began with `\r\n` must end with it too: Go and busboy
+  read on past a boundary after `\n` alone. This is stricter than
+  PHP, by design.
+- Up to the closing boundary, a part's header lines are refused
+  (`multipart_header`) where the parsers read them apart: a CR alone or
+  a NUL in a line, lines that end differently (`\n` and `\r\n`), a
+  line longer than 4 KB, one folded or without a colon, a header name
+  with white space or any byte no token holds (`Content-Disposition :`,
+  which Werkzeug strips), two Content-Disposition or
+  Content-Type headers, and in `multipart/form-data` a part without
+  Content-Disposition. After it only PHP reads on, and tempeh as PHP.
+- A part that PHP, Go, busboy or Werkzeug would name differently is
+  refused (`multipart_disposition`): `name*` in any form (RFC 2231,
+  read by Werkzeug in any charset and by Go), a `name` or `filename`
+  given twice (busboy takes the first, PHP the last), a parameter name
+  with white space, `"`, `;` or any other byte no token holds (PHP
+  reads a quoted `;` there as part of the name), a `"` in a value that
+  the parsers end apart (`x=a"b;name=c"`, `x="a\\"`), white space after
+  a `=` (no parameter to Werkzeug), or a name Go reads otherwise
+  (`name='x'`).
+- A part counts as a file where any of them takes it for one: with
+  `filename*` (a value to PHP), or of type `application/octet-stream`
+  (busboy). An empty `filename=""`, which browsers send for an empty
+  file input, passes; Go and busboy keep it as a value, so its content
+  counts as form data too, as does a part whose `filename*` is empty,
+  which Go takes over `filename`.
 - A request with two Content-Type headers is blocked, as a server that
   joins them hands the app another type.
 - A body is inspected as JSON where Laravel reads it so: `/json` or

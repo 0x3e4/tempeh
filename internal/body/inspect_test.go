@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"strings"
@@ -60,7 +61,7 @@ func inspect(t *testing.T, ctype, body string, l *Limits) (*Inspector, *Violatio
 	bytewise.Close()
 	a, b := whole.Info(), bytewise.Info()
 	if (whole.Err() == nil) != (bytewise.Err() == nil) || whole.Err() == nil && (!slices.Equal(a.Fields, b.Fields) || a.FieldCount != b.FieldCount || a.Files != b.Files || a.Depth != b.Depth ||
-		a.PartHeaders != b.PartHeaders) {
+		a.PartHeaders != b.PartHeaders || whole.formSize != bytewise.formSize) {
 		t.Fatalf("byte by byte differs:\n whole %+v %v\n bytes %+v %v", a, whole.Err(), b, bytewise.Err())
 	}
 	if whole.Err() != nil && whole.Err().Limit != bytewise.Err().Limit {
@@ -105,7 +106,7 @@ func TestForm(t *testing.T) {
 func TestMultipart(t *testing.T) {
 	body := mp(
 		"Content-Disposition: form-data; name=\"title\"\r\n\r\nhello\r\nworld",
-		"Content-Disposition: form-data; name=\"doc[a][b]\"; filename=\"x;y.txt\"\r\nContent-Type: text/plain\r\n\r\nfile\r\n--XyZnot-a-boundary? it is, for PHP",
+		"Content-Disposition: form-data; name=\"doc[a][b]\"; filename=\"x;y.txt\"\r\nContent-Type: text/plain\r\n\r\nfile\r\n-XyZ is no boundary",
 		"Content-Disposition: form-data; name=\"empty\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n",
 	)
 	in, v := inspect(t, mpType, body, limits(t, nil))
@@ -113,7 +114,7 @@ func TestMultipart(t *testing.T) {
 		t.Fatal(v)
 	}
 	info := in.Info()
-	if !slices.Equal(info.Fields, []string{"title", "doc[a][b]", "empty"}) || info.Files != 2 || info.Depth != 2 || info.PartHeaders != 3 {
+	if !slices.Equal(info.Fields, []string{"title", "doc[a][b]", "empty"}) || info.Files != 2 || info.Depth != 2 || info.PartHeaders != 2 {
 		t.Fatalf("%+v", info)
 	}
 
@@ -134,17 +135,17 @@ func TestMultipart(t *testing.T) {
 		"folded":       "Content-Disposition: form-data;\r\n name=\"PHP_SESSION_UPLOAD_PROGRESS\"",
 		"no colon":     "Content-Disposition: form-data;\r\nname=\"PHP_SESSION_UPLOAD_PROGRESS\"",
 	} {
-		if _, v := inspect(t, mpType, mp(part+"\r\n\r\nkey"), deny); v == nil || v.Limit != "deny_fields" {
+		if _, v := inspect(t, mpType, mp(part+"\r\n\r\nkey"), deny); v == nil || !strings.Contains("deny_fields multipart_disposition multipart_header", v.Limit) {
 			t.Errorf("%s: got %v", name, v)
 		}
 	}
-	// Only the first Content-Disposition counts, as in PHP.
-	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=a\r\nContent-Disposition: form-data; name=PHP_SESSION_UPLOAD_PROGRESS\r\n\r\nx"), deny); v != nil {
+	// Two Content-Disposition headers: PHP takes the first, others the last.
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=a\r\nContent-Disposition: form-data; name=b\r\n\r\nx"), deny); v == nil || v.Limit != "multipart_header" {
 		t.Errorf("second Content-Disposition: %v", v)
 	}
 
 	headers := "Content-Disposition: form-data; name=a\r\n" + strings.Repeat("X-Pad: 1\r\n", 4)
-	big := "Content-Disposition: form-data; name=a\r\nX-Pad: " + strings.Repeat("p", 20<<10)
+	big := "Content-Disposition: form-data; name=a" + strings.Repeat("\r\nX-Pad: "+strings.Repeat("p", 3<<10), 6)
 	files := ""
 	for i := range 4 {
 		files += "Content-Disposition: form-data; name=\"f[]\"; filename=\"\"\r\n\r\n"
@@ -155,7 +156,8 @@ func TestMultipart(t *testing.T) {
 	for _, c := range []struct{ name, body, limit string }{
 		{"part headers", mp(headers + "\r\nv"), "max_part_headers"},
 		{"header bytes", mp(big + "\r\n\r\nv"), "max_part_headers"},
-		{"boundary line", "--XyZ" + strings.Repeat(" ", 20<<10) + "\r\n", "max_part_headers"},
+		{"boundary line", "--XyZ" + strings.Repeat(" ", 20<<10) + "\r\n", "multipart_header"},
+		{"header line", mp("Content-Disposition: form-data; name=a\r\nX-Pad: " + strings.Repeat("p", 5<<10) + "\r\n\r\nv"), "multipart_header"},
 		{"depth", mp("Content-Disposition: form-data; name=\"a[1][2][3][4][5]\"\r\n\r\nv"), "max_depth"},
 		{"empty files", mp(files), "max_files"},
 		{"after the last boundary", mp("Content-Disposition: form-data; name=a\r\n\r\nv") +
@@ -172,6 +174,273 @@ func TestMultipart(t *testing.T) {
 	}
 	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=f\r\n\r\n"+strings.Repeat("x", 1000)), small); v == nil || v.Limit != "max_form_size" {
 		t.Errorf("form value: %v", v)
+	}
+	// The value and the CR before the boundary: 100 bytes, the LF that
+	// ended the headers is no part of it.
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=f\r\n\r\n"+strings.Repeat("x", 99)), small); v != nil {
+		t.Errorf("form value of 100 bytes: %v", v)
+	}
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=f\r\n\r\n"+strings.Repeat("x", 100)), small); v == nil || v.Limit != "max_form_size" {
+		t.Errorf("form value of 101 bytes: %v", v)
+	}
+}
+
+// A boundary right after the empty line that ends a part's headers opens
+// the next part: PHP reads boundaries line by line, so a part must not hide
+// behind one whose headers are empty or that a malformed line opened.
+func TestMultipartBoundaryAfterHeaders(t *testing.T) {
+	const deny = "Content-Disposition: form-data; name=PHP_SESSION_UPLOAD_PROGRESS\r\n\r\nx\r\n"
+	file := "--XyZ\r\nContent-Disposition: form-data; name=\"f[]\"; filename=\"a\"\r\n\r\nx\r\n"
+	for _, c := range []struct{ name, body, limit string }{
+		{"empty headers", "--XyZ\r\n\r\n--XyZ\r\n" + deny + "--XyZ--\r\n", "deny_fields"},
+		{"empty headers, LF", "--XyZ\n\n--XyZ\nContent-Disposition: form-data; name=PHP_SESSION_UPLOAD_PROGRESS\n\nx\n--XyZ--\n", "deny_fields"},
+		{"after a value", "--XyZ\r\nContent-Disposition: form-data; name=a\r\n\r\n--XyZ\r\n" + deny + "--XyZ--\r\n", "multipart_boundary"},
+		{"hidden files", strings.Repeat("--XyZ\r\n\r\n"+file, 4) + "--XyZ--\r\n", "max_files"},
+		{"malformed line", "--XyZjunk\r\n\r\n--XyZ\r\n" + deny + "--XyZ--\r\n", "multipart_boundary"},
+		{"inside content", "--XyZ\r\nContent-Disposition: form-data; name=a\r\n\r\nv\r\n--XyZnot-a-boundary\r\n--XyZ--\r\n", "multipart_boundary"},
+		{"white space after", "--XyZ \r\nContent-Disposition: form-data; name=a\r\n\r\nv\r\n--XyZ--\r\n", "multipart_boundary"},
+		{"after the closing one", "--XyZ\r\nContent-Disposition: form-data; name=a\r\n\r\nv\r\n--XyZ--x\r\n", "multipart_boundary"},
+	} {
+		// multipart/mixed needs no Content-Disposition: the hidden part
+		// itself breaks the limit. A form without one is refused first.
+		if _, v := inspect(t, "multipart/mixed; boundary=XyZ", c.body, limits(t, nil)); v == nil || v.Limit != c.limit {
+			t.Errorf("%s: got %v, want %s", c.name, v, c.limit)
+		}
+		if _, v := inspect(t, mpType, c.body, limits(t, nil)); v == nil {
+			t.Errorf("%s: a form passed", c.name)
+		}
+	}
+	// What browsers send still passes.
+	in, v := inspect(t, mpType, "--XyZ\r\nContent-Disposition: form-data; name=a\r\n\r\n\r\n--XyZ\r\nContent-Disposition: form-data; name=b\r\n\r\n2\r\n--XyZ--\r\n", limits(t, nil))
+	if v != nil || !slices.Equal(in.Info().Fields, []string{"a", "b"}) {
+		t.Fatalf("%v %+v", v, in.Info())
+	}
+}
+
+// A part that PHP, Go, busboy or Werkzeug name or count differently is
+// refused or counted as the most do; one all read alike passes.
+func TestMultipartDisposition(t *testing.T) {
+	deny := limits(t, func(l *Limits) { l.DenyFields = append(l.DenyFields, "role") })
+	for name, cd := range map[string]string{
+		"name*":                `form-data; name*=utf-8''__proto__`,
+		"name* continued":      `form-data; name*0="__pro"; name*1="to__"`,
+		"name* encoded":        `form-data; name*=UTF-8''%5F%5Fproto%5F%5F`,
+		"name and name*":       `form-data; name="ok"; name*=utf-8''role`,
+		"same name*":           `form-data; name="a"; name*=utf-8''a`,
+		"name* latin-1":        `form-data; name="ok"; name*=iso-8859-1''role`,
+		"name* ascii":          `form-data; name="ok"; name*=ascii''role`,
+		"name* only latin-1":   `form-data; name*=iso-8859-1''role`,
+		"attachment, name*":    `attachment; name="ok"; name*=utf-8''role`,
+		"name* and junk":       `form-data; name="ok"; name*=utf-8''role; junk`,
+		"name* and a file":     `form-data; name*=utf-8''f; filename="a.txt"`,
+		"name twice":           `form-data; name="role"; name="ok"`,
+		"filename twice":       `form-data; name="f"; filename="a"; filename=""`,
+		"space in a key":       `form-data; name ="ok"`,
+		"space, Go errs":       `form-data; name="ok"; name ="role"`,
+		"attachment, quotes":   `attachment; name='ok'`,
+		"single quotes":        `form-data; name='ok'`,
+		"unparsable for Go":    `form-data; name=a b`,
+		"unquoted /":           `form-data; name=role/x`,
+		"unquoted =":           `form-data; name=role=x`,
+		"unquoted @":           `form-data; name=role@x`,
+		"unquoted {":           `form-data; name=role{x`,
+		"quote hides name":     `form-data; name=ok; x='a; name="role"'`,
+		"quote hides file":     `form-data; name=ok; x='a; filename="r.txt"'`,
+		"attachment, escape":   `attachment; name="a\/b"`,
+		"quote in a key":       `form-data; name=ok; x"a;name=role;b"=1`,
+		"quote in a key*":      `form-data; name=ok; x*'a;name=role;y'=1`,
+		"key quote hides file": `form-data; name=ok; x"a;filename=r.txt;b"=1`,
+		"quote in name*":       `form-data; name=ok; filename*=utf-8'a; name="role"'`,
+		"quote in a value":     `form-data; name=ok; x=a"b;name=role;c"d`,
+		"value quote, file":    `form-data; name=ok; x=a"b;filename=r.txt;c"d`,
+		"backslashes":          `form-data; name=ok; x="a\\"; name=role; y="b"`,
+		"backslashes, file":    `form-data; name=ok; x="a\\"; filename=r.txt; y="b"; z`,
+		"backslashes, name":    `form-data; name="ok\\"; name=role; y="b"`,
+		"backslashes, open":    `form-data; name=ok; x="a\\"; name=role`,
+		"after the quote":      `form-data; name=ok; x="a"b"c;name=role;d"`,
+		"unclosed":             `form-data; name="ok; filename=r.txt`,
+		"space after =":        `form-data; name="f"; filename= "a.txt"`,
+		"tab after =":          "form-data; name=\"f\"; filename=\ta.txt",
+		"space before a name":  `form-data; name= "role"`,
+	} {
+		if _, v := inspect(t, mpType, mp("Content-Disposition: "+cd+"\r\n\r\nv"), deny); v == nil || v.Limit != "multipart_disposition" {
+			t.Errorf("%s: got %v, want multipart_disposition", name, v)
+		}
+	}
+	for name, cd := range map[string]string{
+		"plain":           `form-data; name="a"`,
+		"empty file":      `form-data; name="f"; filename=""`,
+		"filename and *":  `form-data; name="f"; filename="a.txt"; filename*=utf-8''%C3%A4.txt`,
+		"filename* only":  `form-data; name="file"; filename*=utf-8''%C3%A4.txt`,
+		"UTF-8 name":      "form-data; name=\"gr\xc3\xb6\xc3\x9fe\"",
+		"quote in a name": `form-data; name="f"; filename="O'Brien.txt"`,
+		"unquoted":        `form-data; name=field_1.x`,
+		"attachment":      `attachment; name="a"`,
+		"Go escapes":      `form-data; name="a\"b"; filename="O'Brien \\ x.txt"`,
+	} {
+		if _, v := inspect(t, mpType, mp("Content-Disposition: "+cd+"\r\n\r\nv"), deny); v != nil {
+			t.Errorf("%s: %v", name, v)
+		}
+	}
+	// deny_fields still names the field on PHP's reading.
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=role\r\n\r\nv"), deny); v == nil || v.Limit != "deny_fields" {
+		t.Errorf("PHP's name: %v", v)
+	}
+
+	// Files as any of them counts one: filename* (busboy, Werkzeug),
+	// application/octet-stream without a filename (busboy).
+	files := limits(t, func(l *Limits) { l.MaxFiles = 1 })
+	for name, part := range map[string]string{
+		"filename*": "Content-Disposition: form-data; name=\"f\"; filename*=utf-8''a.txt\r\n\r\nv",
+		"octet":     "Content-Disposition: form-data; name=\"f\"\r\nContent-Type: Application/Octet-Stream; x=y\r\n\r\nv",
+	} {
+		in, v := inspect(t, mpType, mp(part, part), files)
+		if v == nil || v.Limit != "max_files" {
+			t.Errorf("%s: %v %+v", name, v, in.Info())
+		}
+	}
+	// Go and busboy keep filename="" as a value: its content is form data.
+	small := limits(t, func(l *Limits) { l.MaxFormSize = 100 })
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=f; filename=\"\"\r\n\r\n"+strings.Repeat("x", 2000)), small); v == nil || v.Limit != "max_form_size" {
+		t.Errorf("empty filename: %v", v)
+	}
+	// An empty filename* overrides filename for Go: a value again.
+	if _, v := inspect(t, mpType, mp("Content-Disposition: form-data; name=\"f\"; filename=\"a\"; filename*=utf-8''\r\n\r\n"+strings.Repeat("x", 2000)), small); v == nil || v.Limit != "max_form_size" {
+		t.Errorf("empty filename*: %v", v)
+	}
+}
+
+// PHP matches the Content-Disposition key with strcasecmp, ASCII only: a
+// key that folds to it only in Unicode is another header and must not
+// hide the real one, which PHP reads.
+func TestMultipartUnicodeKey(t *testing.T) {
+	deny := limits(t, nil)
+	for _, decoy := range []string{"Content-Di\u017fposition", "Content-Di\u017fpo\u017fition"} {
+		headers := decoy + ": form-data; name=a\r\nContent-Disposition: form-data; name=PHP_SESSION_UPLOAD_PROGRESS\r\n\r\nx"
+		// Before the close such a key is refused, after it PHP's reading
+		// is followed.
+		if _, v := inspect(t, mpType, mp(headers), deny); v == nil || v.Limit != "multipart_header" {
+			t.Errorf("%q: got %v, want multipart_header", decoy, v)
+		}
+		body := "--XyZ\r\nContent-Disposition: form-data; name=ok\r\n\r\nv\r\n--XyZ--\r\n" + headers
+		if _, v := inspect(t, mpType, body, deny); v == nil || v.Limit != "deny_fields" {
+			t.Errorf("%q after the close: got %v, want deny_fields", decoy, v)
+		}
+	}
+	if d := disposition("form-data; name=a; f\u0130lename=x"); !d.hasName || d.hasFile || d.fileStar || d.odd == "" { // refused, never a file
+		t.Errorf("f\u0130lename read as filename: %+v", d)
+	}
+	if !asciiFoldEqual("CONTENT-disposition", "content-disposition") || asciiFoldEqual("content-di\u017fposition", "content-disposition") {
+		t.Error("asciiFoldEqual")
+	}
+}
+
+// What the review of the fix found the parsers read apart: PHP cuts a
+// line at 5120 bytes, Werkzeug reads a lone CR as a line end and strips
+// a key. Each body hides a part named role from one of them; each is
+// refused.
+func TestMultipartParsersApart(t *testing.T) {
+	deny := limits(t, func(l *Limits) { l.DenyFields = append(l.DenyFields, "role") })
+	role := "--XyZ\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n"
+	long := strings.Repeat("a", 5120)
+	part := func(headers string) string { return "--XyZ\r\n" + headers + "\r\n\r\n" + long + role }
+	for name, body := range map[string]string{
+		"long preamble":    long + role,
+		"long empty file":  part(`Content-Disposition: form-data; name="f"; filename=""`),
+		"long, no CD":      part("X-Foo: bar"),
+		"long, skipped":    part(`Content-Disposition: form-data; name="a]b"; filename="x.txt"`),
+		"long header":      "--XyZ\r\nX-Pad: " + strings.Repeat("a", 5113) + "Content-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"CR boundary":      "--XyZ\r\nContent-Disposition: form-data; name=\"ok\"\r\n\r\nv\r" + role,
+		"preamble midline": "junk" + role,
+		"CR preamble":      "pre\r" + role,
+		"lone CR header":   "--XyZ\r\nX-Foo: a\rContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"lone CR in CD":    "--XyZ\r\nContent-Disposition: form-data; name=\"role\"\r; name=\"ok\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"decoy lone CR":    "--XyZ\r\nX: a\rContent-Disposition: form-data; name=\"role\"\r\nContent-Disposition: form-data; name=\"ok\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"NUL blank":        "--XyZ\r\nX: y\r\n\x00\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"LF CRLF blank":    "--XyZ\r\nX: y\n\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"key space":        "--XyZ\r\nContent-Disposition : form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"decoy key space":  "--XyZ\r\nContent-Disposition : form-data; name=\"role\"\r\nContent-Disposition: form-data; name=\"ok\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"colonless":        "--XyZ\r\nContent-Disposition: form-data; name=\"role\"\r\n; name=\"ok\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"folded":           "--XyZ\r\nContent-Disposition: form-data;\r\n name=\"ok\"\r\n\r\nx\r\n--XyZ--\r\n",
+		"no CD":            "--XyZ\r\nX-Foo: bar\r\n\r\nx\r\n--XyZ--\r\n",
+	} {
+		if _, v := inspect(t, mpType, body, deny); v == nil {
+			t.Errorf("%s: got %v", name, v)
+		}
+	}
+	// Each refused by its own rule: with a Content-Disposition that PHP
+	// reads, and a part that would only be read leniently after a false
+	// closing boundary.
+	ok := "Content-Disposition: form-data; name=\"ok\""
+	for name, c := range map[string]struct{ body, limit string }{
+		"midline close":       {"--XyZ\r\n" + ok + "\r\n\r\nx--XyZ--\r\n\r\n--XyZ\r\nContent-Disposition : form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n", "multipart_boundary"},
+		"long preamble":       {long + role, "multipart_boundary"},
+		"CR boundary":         {"--XyZ\r\n" + ok + "\r\n\r\nv\r" + role, "multipart_boundary"},
+		"LF CRLF, named":      {"--XyZ\r\n" + ok + "\n\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n", "multipart_header"},
+		"NUL, named":          {"--XyZ\r\n" + ok + "\r\n\x00\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n", "multipart_header"},
+		"LF close, CRLF":      {"--XyZ\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\n--XyZ--\r\n" + ok + "\r\n--XyZ\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n", "multipart_boundary"},
+		"LF first, close":     {"--XyZ\nContent-Disposition: form-data; name=\"a\"\n\nv\n--XyZ--\n" + ok + "\n--XyZ\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n", "multipart_boundary"},
+		"close after headers": {"--XyZ\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n--XyZ--\r\n" + ok + "\r\n--XyZ\r\nContent-Disposition: form-data; name=\"role\"\r\n\r\nx\r\n--XyZ--\r\n", "multipart_boundary"},
+		"key VT":              {"--XyZ\r\nContent-Disposition\x0b: form-data; name=\"role\"\r\n" + ok + "\r\n\r\nx\r\n--XyZ--\r\n", "multipart_header"},
+		"key FS":              {"--XyZ\r\n\x1cContent-Disposition: form-data; name=\"role\"\r\n" + ok + "\r\n\r\nx\r\n--XyZ--\r\n", "multipart_header"},
+		"key NBSP":            {"--XyZ\r\nContent-Disposition\u00a0: form-data; name=\"role\"\r\n" + ok + "\r\n\r\nx\r\n--XyZ--\r\n", "multipart_header"},
+		"LF close, value":     {"--XyZ\r\n" + ok + "\r\n\r\nv\n--XyZ--\r\n\r\n" + strings.Repeat("z", 3000) + "\r\n--XyZ--\r\n", "multipart_boundary"},
+		"two Content-Types":   {"--XyZ\r\n" + ok + "\r\nContent-Type: text/plain\r\nContent-Type: application/octet-stream\r\n\r\nx\r\n--XyZ--\r\n", "multipart_header"},
+	} {
+		if _, v := inspect(t, mpType, c.body, deny); v == nil || v.Limit != c.limit {
+			t.Errorf("%s: got %v, want %s", name, v, c.limit)
+		}
+	}
+	// After the closing boundary only PHP reads on, as it does: lenient,
+	// but what it finds still counts.
+	for name, c := range map[string]struct{ epilogue, limit string }{
+		"empty line":    {"\r\n", ""},
+		"text":          {"the end\r\n", ""},
+		"a hidden part": {"Content-Disposition: form-data; name=\"role\"\r\n\r\nx", "deny_fields"},
+	} {
+		body := "--XyZ\r\nContent-Disposition: form-data; name=\"ok\"\r\n\r\nv\r\n--XyZ--\r\n" + c.epilogue
+		got := ""
+		if _, v := inspect(t, mpType, body, deny); v != nil {
+			got = v.Limit
+		}
+		if got != c.limit {
+			t.Errorf("%s: got %q, want %q", name, got, c.limit)
+		}
+	}
+	// LF alone throughout, as some clients send, passes.
+	lf := "--XyZ\nContent-Disposition: form-data; name=\"a\"\nContent-Type: text/plain\n\nv\n--XyZ--\n"
+	if _, v := inspect(t, mpType, lf, deny); v != nil {
+		t.Errorf("LF: %v", v)
+	}
+}
+
+// Fed in random pieces, a body is read as fed whole.
+func TestMultipartPieces(t *testing.T) {
+	frags := []string{"\r\n", "\n", "\r", "--XyZ", "--XyZ--", "\x00", "a", "Content-Disposition: form-data; name=\"f\"",
+		"; filename=\"x\"", "Content-Type: text/plain", "\r\n\r\n", "\n\n", "x: y"}
+	rng := rand.New(rand.NewPCG(1, 2))
+	l := limits(t, func(l *Limits) { l.MaxFormSize = 1 << 20 })
+	h := http.Header{"Content-Type": {mpType}}
+	for range 20000 {
+		var sb strings.Builder
+		for range rng.IntN(12) {
+			sb.WriteString(frags[rng.IntN(len(frags))])
+		}
+		body := sb.String()
+		whole := NewInspector(h, int64(len(body)), l)
+		whole.Write([]byte(body))
+		pieces := NewInspector(h, int64(len(body)), l)
+		for rest := body; rest != ""; {
+			n := 1 + rng.IntN(len(rest))
+			pieces.Write([]byte(rest[:n]))
+			rest = rest[n:]
+		}
+		a, b := whole.Info(), pieces.Info()
+		ea, eb := whole.Err(), pieces.Err()
+		if (ea == nil) != (eb == nil) || ea != nil && ea.Limit != eb.Limit ||
+			ea == nil && (a.FieldCount != b.FieldCount || a.Files != b.Files || whole.formSize != pieces.formSize) {
+			t.Fatalf("%q:\n whole  %+v %v %d\n pieces %+v %v %d", body, a, ea, whole.formSize, b, eb, pieces.formSize)
+		}
 	}
 }
 
@@ -464,6 +733,40 @@ func TestBoundaryWord(t *testing.T) {
 	}
 	if b, ok, two := Boundary("multipart/form-data"); ok || two || b != "" {
 		t.Errorf("none: %q %v %v", b, ok, two)
+	}
+	// Clients' boundaries hold only RFC 2046's characters; Werkzeug reads
+	// %22 in a quoted one as a quote, and so another boundary.
+	for _, ct := range []string{
+		"multipart/form-data; boundary=----geckoformboundary1a2b3c",
+		"multipart/form-data; boundary=\"a'()+_-./:=? b\"",
+		"multipart/form-data; boundary=Boundary_1_123456_1700000000000",
+	} {
+		if _, ok, two := Boundary(ct); !ok || two {
+			t.Errorf("%q refused", ct)
+		}
+	}
+	for _, ct := range []string{
+		`multipart/form-data; boundary="Xy%22Z"`,
+		`multipart/form-data; boundary=Xy%Z`,
+		`multipart/form-data; boundary="Xy\"Z"`,
+		`multipart/form-data; boundary=Xy*Z`,
+		"multipart/form-data; boundary=Xy\x7fZ",
+		// Unquoted, Werkzeug reads only a token: Xy.
+		"multipart/form-data; boundary=Xy Z",
+		"multipart/form-data; boundary=Xy:Z",
+		"multipart/form-data; boundary=Xy/Z",
+		"multipart/form-data; boundary=Xy=Z",
+		"multipart/form-data; boundary=Xy(Z)",
+		"multipart/form-data; boundary=Xy?Z",
+		// RFC 2231: XyZ to Werkzeug, utf-8''XyZ to PHP.
+		"multipart/form-data; boundary*=utf-8''XyZ; junk",
+		"multipart/form-data; boundary*=utf-8''XyZ",
+		"multipart/form-data; boundary=",
+		`multipart/form-data; boundary=""`,
+	} {
+		if _, ok, two := Boundary(ct); ok || !two {
+			t.Errorf("%q passed", ct)
+		}
 	}
 }
 
