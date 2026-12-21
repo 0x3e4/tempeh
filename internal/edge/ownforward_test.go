@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -218,5 +219,57 @@ func TestClientHeadersCarryTheClient(t *testing.T) {
 	// Without the client_header the copy would name Fastly.
 	if client, _ := h.srv.Forwarded(inProcessCopy(r, []string{"X-Forwarded-For", "X-Fastly-Proof"})); client.String() != "151.101.0.1" {
 		t.Fatalf("the copy without client_header: %s", client)
+	}
+}
+
+// A client's request trailers never reach the upstream: neither the rules
+// nor the header filter see them.
+func TestRequestTrailersDropped(t *testing.T) {
+	h := newHarness(t, "limits: {buffer_body: 1024}\n")
+	for _, size := range []int{10, 5000} { // buffered, streamed
+		req, _ := http.NewRequest("POST", h.front.URL+"/form", io.MultiReader(strings.NewReader(strings.Repeat("a", size))))
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("Content-Type", "text/plain")
+		req.Trailer = http.Header{"X-Original-Url": {"/admin"}, "X-Forwarded-For": {"198.51.100.1"}}
+		resp, _ := h.do(h.front.Client(), req)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%d bytes: %d", size, resp.StatusCode)
+		}
+		if len(h.lastTrail) != 0 {
+			t.Errorf("%d bytes: trailers upstream %v", size, h.lastTrail)
+		}
+	}
+}
+
+// An HTTP/2 upstream got a buffered body's trailers with their values:
+// the request goes on without chunks, but HTTP/2 sends trailers anyway.
+func TestRequestTrailersDroppedHTTP2(t *testing.T) {
+	trail := make(chan http.Header, 1)
+	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		if r.ProtoMajor != 2 {
+			t.Errorf("upstream got HTTP/%d", r.ProtoMajor)
+		}
+		trail <- r.Trailer.Clone()
+	}))
+	up.EnableHTTP2 = true
+	up.StartTLS()
+	defer up.Close()
+	h := newHarness(t, "limits: {buffer_body: 1024}\nupstream_tls_verify: off\nroutes:\n  \"127.0.0.1\": {upstream: \""+up.URL+"\"}\n")
+	for _, size := range []int{10, 5000} {
+		req, _ := http.NewRequest("POST", h.front.URL+"/form", io.MultiReader(strings.NewReader(strings.Repeat("a", size))))
+		for k, v := range browserHeaders {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("Content-Type", "text/plain")
+		req.Trailer = http.Header{"X-Original-Url": {"/admin"}, "X-Forwarded-For": {"198.51.100.1"}}
+		if resp, _ := h.do(h.front.Client(), req); resp.StatusCode != http.StatusOK {
+			t.Fatalf("%d bytes: %d", size, resp.StatusCode)
+		}
+		if got := <-trail; len(got) != 0 {
+			t.Errorf("%d bytes: trailers upstream %v", size, got)
+		}
 	}
 }

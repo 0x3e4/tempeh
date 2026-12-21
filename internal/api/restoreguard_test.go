@@ -47,6 +47,7 @@ func TestRestoreGivesNoMoreThanTheAPI(t *testing.T) {
 		"    issuers: [issuer.example.net]",
 		"proxy_lists:",
 		"  cache: /etc/cron.d/tempeh",
+		"ja4_header: X-Client-Fingerprint",
 		"",
 	}, "\n"))
 	var v BackupView
@@ -60,6 +61,7 @@ func TestRestoreGivesNoMoreThanTheAPI(t *testing.T) {
 		"openapi":        "169.254.169.254",
 		"challenge":      "challenge.private_tokens",
 		"proxy_lists":    "proxy_lists is set only in tempeh.yaml",
+		"ja4_header":     "ja4_header is set only in tempeh.yaml",
 	} {
 		s := section(v, key)
 		if !strings.Contains(s.Refused, want) {

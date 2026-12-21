@@ -43,6 +43,7 @@ type harness struct {
 	fetched   sync.Map      // Host -> true, for tempeh's own robots.txt and document fetches
 	ownClient atomic.Value  // netip.Addr: Forwarded on /own-listener
 	ownCopy   atomic.Value  // netip.Addr: Forwarded on a copy of it, as the MCP tools make one
+	lastTrail http.Header   // the trailers of the last request upstream
 	cfg       *config.Config
 }
 
@@ -103,6 +104,7 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 		b, _ := io.ReadAll(r.Body)
 		h.setBody(b)
 		h.lastHdr = r.Header.Clone()
+		h.lastTrail = r.Trailer.Clone()
 		if strings.HasPrefix(r.URL.Path, "/mcp") && r.Header.Get("Mcp-Session-Id") == "" {
 			w.Header().Set("Mcp-Session-Id", "srv-session-1") // an MCP server starting a session
 		}

@@ -1637,6 +1637,12 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 			r.Header.Del(k)
 		}
 	}
+	// Trailers neither the rules nor the filter above see: an HTTP/2
+	// upstream would get them as sent, X-Original-URL or a client's
+	// address among them, and a server that merges them into the headers
+	// would take them for some.
+	r.Trailer = nil
+	r.Header.Del("Trailer")
 	// h2c would make the connection HTTP/2 to the upstream, and none of the
 	// requests on it would pass tempeh. Without the Upgrade the request is
 	// an ordinary one; a WebSocket stays what it is.

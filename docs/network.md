@@ -188,13 +188,21 @@ the 5-byte prefixes and decompressed:
 
 The type is read as these services read it: in any case, and after any
 space before it, Unicode's too. So a client gains nothing by sending its
-message as base64 text or by compressing it the way the protocol
-allows. A compressed message tempeh cannot read (Connect's `br` or
+message in a body as base64 text or by compressing it the way the
+protocol allows. A compressed message tempeh cannot read (Connect's `br` or
 `zstd`, gRPC's `snappy`) breaks `limits.body` as `grpc_encoding`, as for
 gRPC. Two `Connect-Content-Encoding` headers are refused, as two
 `Grpc-Encoding` headers are: one service would read the first, another
 the last. Connect's unary calls (`application/proto`,
 `application/json`) compress with `Content-Encoding`, as any body does.
+
+One way is not read: Connect's unary GET, which a method marked free of
+side effects takes with its message in the query
+(`?connect=v1&encoding=json&base64=1&compression=gzip&message=…`). The
+rules see that message only as `req.query` and `req.query_decoded`,
+neither base64-decoded nor inflated, and `body.text` stays empty. Where
+such methods are reachable, match the query, or refuse a GET with
+`message=` and `base64=1` or `compression=` for the service's paths.
 
 Where one body may be read more than one way, the rules read it every
 way, each with its share of the 4 KB: under `Content-Encoding`, the
@@ -258,6 +266,14 @@ any spelling (`X_Country` as well, which CGI-style servers read as
 `X-Country`). A country header one host names is taken out on every
 host, as another host's app may read it too. From a trusted proxy,
 `True-Client-IP` and the country header are replaced by tempeh's.
+
+Request trailers, the headers a client may send after the body (in
+HTTP/1.1 after the last chunk), never reach the upstream either.
+Neither the rules nor this filter see them. An HTTP/2 upstream would
+get them as sent, and some servers (older Apache httpd, or with
+`MergeTrailers on`) merge them into the headers an app reads, so a
+client could put `X-Forwarded-For` there. gRPC sends no request
+trailers, so nothing that works needs them; response trailers pass.
 
 With [auth requests](auth-requests-nginx-traefik-caddy.md#auth-requests-nginx-traefik-caddy),
 your proxy passes the request on, not tempeh: none of this applies, and
