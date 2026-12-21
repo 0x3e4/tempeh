@@ -74,7 +74,8 @@ Published through tempeh itself (a
 [route](routes-and-backends.md#routes-and-backends) straight to the listener),
 the listener needs no `trusted_proxies` entry. It knows the connections the
 edge opened and takes the client the edge found, behind a CDN with
-`proxy_proof` as well.
+`proxy_proof` as well. That client is the one `allow_from` checks and the
+audit log names, for the sign-in and for every act and proposal.
 
 That needs the route to point at the listener's own address, in the same
 tempeh, with nothing forwarding the port in between: a published Docker

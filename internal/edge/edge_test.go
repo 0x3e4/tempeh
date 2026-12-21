@@ -42,6 +42,7 @@ type harness struct {
 	hold      chan struct{} // /slow requests wait until this is closed
 	fetched   sync.Map      // Host -> true, for tempeh's own robots.txt and document fetches
 	ownClient atomic.Value  // netip.Addr: Forwarded on /own-listener
+	ownCopy   atomic.Value  // netip.Addr: Forwarded on a copy of it, as the MCP tools make one
 	cfg       *config.Config
 }
 
@@ -54,6 +55,8 @@ func newHarness(t *testing.T, extraYAML string) *harness {
 		if r.URL.Path == "/own-listener" { // tempeh's own listener behind a route: whom it takes for the client
 			client, _ := h.srv.Forwarded(r)
 			h.ownClient.Store(client)
+			copied, _ := h.srv.Forwarded(inProcessCopy(r, h.srv.ClientHeaders()))
+			h.ownCopy.Store(copied)
 		}
 		if r.UserAgent() == "tempeh robots.txt check" || r.UserAgent() == "tempeh openapi" {
 			h.fetched.Store(r.Host, true)

@@ -475,11 +475,11 @@ func (a *API) inProcess(c *toolCall, method, target string, body any, h http.Han
 	}
 	req.RemoteAddr, req.Host = c.r.RemoteAddr, c.r.Host
 	req.Header.Set("Content-Type", "application/json")
-	if xff := c.r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
-		req.Header["X-Forwarded-For"] = xff // the audit log names the client's address as for the call itself
-	}
 	if a.Edge != nil {
-		for _, h := range a.Edge.ProofHeaders() { // and the proof it came with, which says whether that address holds
+		// What names the client (X-Forwarded-For, the edge's mark, the
+		// proof and client_header of a CDN): the audit log and the checks
+		// behind the handler take the address the call itself came from.
+		for _, h := range a.Edge.ClientHeaders() {
 			if v := c.r.Header.Values(h); len(v) > 0 {
 				req.Header[http.CanonicalHeaderKey(h)] = v
 			}

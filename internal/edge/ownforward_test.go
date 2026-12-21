@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -77,6 +79,9 @@ func TestOwnListenerBehindEdgeRoute(t *testing.T) {
 	}
 	if got := h.ownClient.Load(); got == nil || got.(netip.Addr).String() != "203.0.113.7" {
 		t.Fatalf("the listener behind the route took %v for the client, want the edge's 203.0.113.7", got)
+	}
+	if got := h.ownCopy.Load(); got == nil || got.(netip.Addr).String() != "203.0.113.7" {
+		t.Fatalf("a request made in process from it took %v for the client, want the edge's 203.0.113.7", got)
 	}
 
 	// Nothing trusted: the edge's client is the address it came from.
@@ -175,5 +180,43 @@ func TestFromOwnEdgeNeedsMark(t *testing.T) {
 		if g := <-got; g != want {
 			t.Errorf("mark %q: %s, want %s", mark, g, want)
 		}
+	}
+}
+
+// inProcessCopy is a request made from r as the MCP tools make one
+// (api.inProcess): r's context and RemoteAddr, and only the headers named.
+func inProcessCopy(r *http.Request, headers []string) *http.Request {
+	c, _ := http.NewRequestWithContext(r.Context(), "POST", "/api/bans", nil)
+	c.RemoteAddr, c.Host = r.RemoteAddr, r.Host
+	for _, k := range headers {
+		if v := r.Header.Values(k); len(v) > 0 {
+			c.Header[http.CanonicalHeaderKey(k)] = v
+		}
+	}
+	return c
+}
+
+// A copy with ClientHeaders names the client a CDN's client_header named,
+// as the request it was made from does.
+func TestClientHeadersCarryTheClient(t *testing.T) {
+	fy := filepath.Join(t.TempDir(), "fy")
+	os.WriteFile(fy, []byte(proofSecret+"\n"), 0o600)
+	h := newHarness(t, "trusted_proxies: [127.0.0.1, fastly]\n"+
+		"proxy_proof: {fastly: {header: X-Fastly-Proof, secret_file: "+fy+", client_header: X-Client-Address}}\n")
+	r := httptest.NewRequest("POST", "/mcp", nil)
+	r.RemoteAddr = "127.0.0.1:4321"
+	r.Header.Set("X-Forwarded-For", "151.101.0.1")
+	r.Header.Set("X-Fastly-Proof", proofSecret)
+	r.Header.Set("X-Client-Address", "203.0.113.7")
+	r.Header.Set("X-Other", "x")
+	if client, _ := h.srv.Forwarded(r); client.String() != "203.0.113.7" {
+		t.Fatalf("the request itself: %s", client)
+	}
+	if client, _ := h.srv.Forwarded(inProcessCopy(r, h.srv.ClientHeaders())); client.String() != "203.0.113.7" {
+		t.Fatalf("the copy: %s, want 203.0.113.7", client)
+	}
+	// Without the client_header the copy would name Fastly.
+	if client, _ := h.srv.Forwarded(inProcessCopy(r, []string{"X-Forwarded-For", "X-Fastly-Proof"})); client.String() != "151.101.0.1" {
+		t.Fatalf("the copy without client_header: %s", client)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -142,6 +143,34 @@ func TestAuditSurvivesPanic(t *testing.T) {
 	}()
 	recs := buf.lines()
 	if len(recs) != 1 || recs[0]["status"] != 500.0 || recs[0]["panic"] != "half way" || recs[0]["action"] != "POST /v1/x" {
+		t.Fatalf("records: %v", recs)
+	}
+}
+
+// An MCP act runs as a request made in process (inProcess): its audit
+// record names the client the call itself came from, also when a CDN
+// names it in its client_header.
+func TestAuditInProcessNamesTheClient(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "fy")
+	os.WriteFile(secret, []byte("0123456789abcdef0123456789abcdef\n"), 0o600)
+	e := setupWith(t, "trusted_proxies: [192.0.2.0/24, fastly]\n"+
+		"proxy_proof: {fastly: {header: X-Fastly-Proof, secret_file: "+secret+", client_header: X-Client-Address}}\n")
+	var buf syncBuffer
+	e.a.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	r := httptest.NewRequest("POST", "/mcp", nil) // from 192.0.2.1:1234
+	r.Header.Set("X-Forwarded-For", "151.101.0.1")
+	r.Header.Set("X-Fastly-Proof", "0123456789abcdef0123456789abcdef")
+	r.Header.Set("X-Client-Address", "203.0.113.7")
+	if got := e.a.mcpAddr(r); got.String() != "203.0.113.7" {
+		t.Fatalf("the call itself: %s", got)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/x", e.a.audited(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	if code, _, err := e.a.inProcess(&toolCall{r: r}, "POST", "/api/x", nil, mux); err != nil || code != http.StatusNoContent {
+		t.Fatalf("%d %v", code, err)
+	}
+	recs := buf.lines()
+	if len(recs) != 1 || recs[0]["remote"] != "203.0.113.7" {
 		t.Fatalf("records: %v", recs)
 	}
 }

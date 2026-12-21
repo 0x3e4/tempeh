@@ -398,11 +398,18 @@ func (s *Server) arm(v via) {
 	}
 }
 
-// ProofHeaders are the headers of proxy_proof.
-func (s *Server) ProofHeaders() []string {
-	var out []string
+// ClientHeaders are the headers Forwarded reads to name a request's
+// client: X-Forwarded-For, the edge's mark on a route to this listener,
+// and the proof and client_header of each proxy_proof. A request made in
+// process from another carries them over, so Forwarded names the same
+// client for both.
+func (s *Server) ClientHeaders() []string {
+	out := []string{"X-Forwarded-For", edgeClientHeader}
 	for _, p := range s.cfg.ProxyProof {
 		out = append(out, p.Header)
+		if p.ClientHeader != "" {
+			out = append(out, p.ClientHeader)
+		}
 	}
 	return out
 }
