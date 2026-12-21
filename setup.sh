@@ -858,7 +858,7 @@ keep compose.yml
         say "    volumes: [\"./config/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro\"]"
         ;;
       nginx)
-        say "    image: nginx:1.31.9-alpine-slim"
+        say "    image: nginx:1.31.11-alpine-slim"
         say "    volumes: [\"./config/nginx.conf:/etc/nginx/nginx.conf:ro\"]"
         ;;
       traefik)
@@ -896,7 +896,7 @@ keep compose.yml
   if [ -z "$upstream" ]; then
     say ""
     say "  demo: # the demo site; set TEMPEH_UPSTREAM to yours and remove it"
-    say "    image: nginx:1.31.9-alpine-slim"
+    say "    image: nginx:1.31.11-alpine-slim"
     say "    volumes: [\"./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro\"]"
     say "    networks: [tempeh]"
     say "    restart: unless-stopped"

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The documentation image and the nginx setup.sh writes run nginx 1.31.11, the example compose file's demo upstream nginx 1.30.9: the December releases, which fix six CVEs (among them a use-after-free while a request body is discarded).
+
 ## [0.48.0] - 2026-12-21
 
 ### Added
