@@ -290,7 +290,7 @@ the same checks as the configuration, and nothing changes until the YAML
 is in `tempeh.yaml` and tempeh reloads.
 
 <p align="center">
-  <img src="dashboard-pages.png" alt="The page editor in the dashboard: the page tabs over both columns, the challenge page's texts, then name, language, font, colors and links for every page, a preview of the challenge page, and the YAML it writes" width="100%" />
+  <img src="dashboard-pages.png" alt="The page editor in the dashboard: the host and the page tabs, the challenge page's texts and its layout, a preview of the challenge page, and the YAML it writes" width="100%" />
 </p>
 
 ---

@@ -160,7 +160,7 @@ for a cell.
 ### Top lists
 
 <p align="center">
-  <img src="dashboard-top.png" alt="Top lists in the dashboard: blocked clients and paths, matched rules, networks, hosts, busiest clients and paths, AI bots and agents, clients by category and responses" width="100%" />
+  <img src="dashboard-top.png" alt="Top lists in the dashboard: blocked clients and paths, the rules that matched, networks, hosts and the busiest clients" width="100%" />
 </p>
 
 Blocked clients and paths, the rules that matched, networks (ASN), hosts,
