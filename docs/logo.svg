@@ -1,16 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="tempeh logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="120" height="120" role="img" aria-label="tempeh logo">
   <title>tempeh</title>
-  <!-- a block of tempeh: beans held together, standing in the way -->
-  <rect x="10" y="22" width="100" height="76" rx="14" fill="#c99a5b"/>
-  <rect x="10" y="22" width="100" height="76" rx="14" fill="none" stroke="#8a6236" stroke-width="4"/>
-  <g fill="#e9cf9f" stroke="#a87a45" stroke-width="2">
-    <ellipse cx="32" cy="42" rx="9" ry="6.5" transform="rotate(-18 32 42)"/>
-    <ellipse cx="58" cy="38" rx="9" ry="6.5" transform="rotate(12 58 38)"/>
-    <ellipse cx="86" cy="44" rx="9" ry="6.5" transform="rotate(-8 86 44)"/>
-    <ellipse cx="44" cy="62" rx="9" ry="6.5" transform="rotate(20 44 62)"/>
-    <ellipse cx="72" cy="63" rx="9" ry="6.5" transform="rotate(-14 72 63)"/>
-    <ellipse cx="28" cy="80" rx="9" ry="6.5" transform="rotate(8 28 80)"/>
-    <ellipse cx="57" cy="83" rx="9" ry="6.5" transform="rotate(-22 57 83)"/>
-    <ellipse cx="88" cy="79" rx="9" ry="6.5" transform="rotate(16 88 79)"/>
+  <!-- a block of tempeh, beans on top: held together, standing in the way -->
+  <polygon points="112.41,38 226.73,104 143.59,152 29.27,86" fill="#e8c48a"/>
+  <polygon points="29.27,86 143.59,152 143.59,212 29.27,146" fill="#c99a5b"/>
+  <polygon points="143.59,152 226.73,104 226.73,164 143.59,212" fill="#94683a"/>
+  <g transform="matrix(0.866025 0.5 -0.866025 0.5 112.41 38)" fill="#f7e8ca">
+    <ellipse cx="30" cy="28" rx="13" ry="9" transform="rotate(-18 30 28)"/>
+    <ellipse cx="70" cy="26" rx="13" ry="9" transform="rotate(12 70 26)"/>
+    <ellipse cx="108" cy="30" rx="13" ry="9" transform="rotate(-8 108 30)"/>
+    <ellipse cx="48" cy="64" rx="13" ry="9" transform="rotate(16 48 64)"/>
+    <ellipse cx="90" cy="66" rx="13" ry="9" transform="rotate(-14 90 66)"/>
   </g>
+  <path d="M112.41 38 L226.73 104 L226.73 164 L143.59 212 L29.27 146 L29.27 86 Z M29.27 86 L143.59 152 L226.73 104 M143.59 152 L143.59 212" fill="none" stroke="#4a2f17" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"/>
 </svg>

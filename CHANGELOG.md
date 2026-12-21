@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A new logo: the tempeh block drawn in three dimensions with beans on top, in the same tans and a dark brown outline. It replaces the old one in the README, the documentation, the dashboard and its sign-in, the built-in pages and their previews. The favicon has its own cut with fewer, larger beans, so it still reads at 16px.
+
 ### Security
 
 - The documentation image and the nginx setup.sh writes run nginx 1.31.11, the example compose file's demo upstream nginx 1.30.9: the December releases, which fix six CVEs (among them a use-after-free while a request body is discarded).
