@@ -1101,7 +1101,7 @@
     const ticks = Math.min(L.w > 720 ? 7 : 3, times.length);
     for (let n = 0; n < ticks; n++) {
       const time = times[ticks > 1 ? Math.round((n / (ticks - 1)) * (times.length - 1)) : 0];
-      items.push(svg("text", { class: "axis", x: L.x0 + ((time - times[0]) / span) * (L.x1 - L.x0), y: L.h - 4,
+      items.push(svg("text", { class: "axis axis--x", x: L.x0 + ((time - times[0]) / span) * (L.x1 - L.x0), y: L.h - 4,
         "text-anchor": n === 0 ? "start" : n === ticks - 1 ? "end" : "middle" }, tickLabel(c, time)));
     }
     c.parts.grid.replaceChildren(...items);
@@ -1149,7 +1149,10 @@
     if (c.cursor != null && !c.target.times.includes(c.cursor)) c.cursor = null;
     const time = c.cursor;
     P.cursor.classList.toggle("is-on", time != null);
-    if (time == null) return;
+    if (time == null) {
+      for (const t of P.grid.querySelectorAll(".axis--x")) t.removeAttribute("visibility");
+      return;
+    }
     const at = x(time);
     for (const [k, v] of [["x1", at], ["x2", at], ["y1", L.rows[0].y0], ["y2", L.base]]) P.rule.setAttribute(k, v);
     for (const s of c.series) {
@@ -1163,6 +1166,10 @@
     for (const [k, v] of [["x", left], ["y", L.base + 3], ["width", width], ["height", 18]]) P.tag.setAttribute(k, v);
     P.time.setAttribute("x", left + 8);
     P.time.setAttribute("y", L.h - 5);
+    // The step's date under the cursor takes the place of the dates it
+    // would cover: half a date sticking out beside it reads as another number.
+    const ticks = [...P.grid.querySelectorAll(".axis--x")].map((t) => [t, t.getBBox()]); // all read, then all written
+    for (const [t, b] of ticks) t.setAttribute("visibility", b.x < left + width + 4 && b.x + b.width > left - 4 ? "hidden" : "visible");
   }
 
   // Moves the chart to its report, easing from what it shows.

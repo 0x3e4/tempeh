@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dashboard while it loads: a section with nothing yet shows a skeleton instead of a bare heading. The traffic chart titles its lower plot *what the rules did*, charts of counts step in whole numbers, the sidebar's foot is shaded while more of the list lies below it, and the cache page leaves out its empty figures while the cache is off. A page the role cannot open says why when it sends you back, and the bots table shows the *set* column only when a category has a rule.
 - Dashboard and MCP texts say *every host* throughout, where some said *all hosts*: the host filter, the guard's state, the bypass titles and the tools' descriptions.
 
+### Fixed
+
+- Dashboard charts: the date under the cursor no longer half covers the axis dates beside it (*Dec 17ec 21*); a date it touches is hidden while the cursor is there.
+
 ## [0.47.1] - 2026-12-20
 
 ### Changed
