@@ -123,7 +123,7 @@ state: {bans_file: `+slash+`/bans.json, rule_modes_file: `+slash+`/modes.json}
 	}
 	reload()
 	w.syncer = &sourceSyncer{cfg: func() *config.Config { return cfg }, rules: w.rs.Load, reload: reload,
-		log: slog.New(slog.NewTextHandler(io.Discard, nil)), client: p.client()}
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)), client: p.client(), secrets: func() map[string]string { return nil }}
 	return w
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/rulesource"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // Subscribed rules (rule_sources): where they come from, what each source
@@ -41,6 +42,8 @@ type RuleSourceCheck struct {
 type RuleSourceView struct {
 	rulesource.Source
 	RuleSourceCheck
+	Every   string                `json:"every,omitempty"`   // its own, when it has one
+	Private bool                  `json:"private,omitempty"` // it asks for a token, which is here
 	Release int64                 `json:"release,omitempty"` // its number
 	Created time.Time             `json:"created,omitzero"`
 	Rules   int                   `json:"rules"` // of it that run
@@ -86,6 +89,7 @@ func (a *API) ruleSources() RuleSources {
 	if cfg.RuleSources.Every > 0 {
 		rep.Every = cfg.RuleSources.Every.String()
 	}
+	secrets := a.Secrets.Values()
 	origin := map[string]string{}
 	count := map[string]int{}
 	for _, r := range a.Edge.Engine.Rules().Rules {
@@ -96,7 +100,11 @@ func (a *API) ruleSources() RuleSources {
 		}
 	}
 	for _, src := range cfg.RuleSources.Sources {
-		v := RuleSourceView{Source: src, Offers: []rulesource.PackInfo{}, Changes: []RuleChange{}, Rules: count[src.Name]}
+		v := RuleSourceView{Source: src, Offers: []rulesource.PackInfo{}, Changes: []RuleChange{}, Rules: count[src.Name],
+			Private: src.TokenFile != "" || state.RuleSourceToken(secrets, src.Name, src.URL) != ""}
+		if src.Every > 0 {
+			v.Every = src.Every.String()
+		}
 		if a.RuleSources != nil {
 			v.RuleSourceCheck = a.RuleSources.Checked(src)
 		}
@@ -182,18 +190,78 @@ func sourceItem(s rulesource.Source) map[string]any {
 	if s.Trust == rulesource.TrustFull {
 		item["trust"] = s.Trust
 	}
+	if s.Every > 0 {
+		item["every"] = shortDuration(s.Every)
+	}
+	if s.TokenFile != "" {
+		item["token_file"] = s.TokenFile
+	}
 	return item
 }
 
+// RuleSourceRequest is the body of POST and PUT /v1/rule-sources: a source,
+// or the connection code a hub gave.
+type RuleSourceRequest struct {
+	rulesource.Source
+	// Join brings the address, the key and a token of its own, which is kept
+	// as a secret; the name unless one is given.
+	Join string `json:"join,omitempty"`
+}
+
+// joinEvery is how often a hub is looked at: it is one's own, and an answer
+// that nothing changed costs it nothing.
+const joinEvery = 5 * time.Minute
+
 func readRuleSource(w http.ResponseWriter, r *http.Request) (src rulesource.Source, ok bool) {
+	var req RuleSourceRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&src); err != nil {
+	if err := dec.Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return src, false
 	}
+	src = req.Source
 	src.URL, src.Key = strings.TrimSpace(src.URL), strings.TrimSpace(src.Key)
+	if req.Join != "" {
+		j, err := rulesource.ParseJoin(req.Join)
+		if err == nil && (src.URL != "" || src.Key != "" || src.Preset != "") {
+			err = errors.New("a connection code brings the address and the key: leave them out")
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return src, false
+		}
+		src.URL, src.Key, src.Token, src.Every = j.URL, j.Key, j.Token, joinEvery
+		if src.Name == "" {
+			src.Name = j.Name
+		}
+	}
 	return src, true
+}
+
+// keepToken keeps the token a connection code brought as a secret, with
+// the address it is for; it answers when that fails.
+func (a *API) keepToken(w http.ResponseWriter, r *http.Request, src rulesource.Source) bool {
+	if src.Token == "" {
+		return true
+	}
+	note(r, "token", "kept as a secret")
+	if a.Secrets == nil {
+		writeErr(w, http.StatusConflict, "no secrets are kept here: name the source in tempeh.yaml, with token_file")
+		return false
+	}
+	if err := a.Secrets.Set(state.SecretRuleSource+src.Name, src.URL+" "+src.Token, a.actor(r)); err != nil {
+		failed(w, err)
+		return false
+	}
+	return true
+}
+
+// dropToken removes a source's token.
+func (a *API) dropToken(r *http.Request, name string) {
+	if a.Secrets != nil {
+		_ = a.Secrets.Set(state.SecretRuleSource+name, "", a.actor(r))
+	}
 }
 
 // addRuleSource subscribes to a source and takes its rules.
@@ -218,12 +286,19 @@ func (a *API) addRuleSource(w http.ResponseWriter, r *http.Request) {
 	if !a.ruleSourcesInFile(w) {
 		return
 	}
+	// The token first: the first look needs it.
+	if !a.keepToken(w, r, src) {
+		return
+	}
 	if a.inFile(w, r, ConfigOp{Append: []string{"rule_sources", "sources"}, Item: sourceItem(src), Named: src.Name}) {
 		a.takeRules(w, r, src.Name)
+	} else {
+		a.dropToken(r, src.Name) // the source did not come: nor does its token stay
 	}
 }
 
-// setRuleSource changes which packs of a source are taken, and its trust.
+// setRuleSource changes which packs of a source are taken, and its trust,
+// or with a new connection code of the same hub only the token.
 func (a *API) setRuleSource(w http.ResponseWriter, r *http.Request) {
 	req, ok := readRuleSource(w, r)
 	if !ok {
@@ -233,8 +308,26 @@ func (a *API) setRuleSource(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if req.Token != "" {
+		if req.Name = ""; req.URL != src.URL || req.Key != src.Key {
+			writeErr(w, http.StatusBadRequest, "this connection code is of another hub than "+src.Name+", or of the same with a new key: remove the source and add it with the code")
+			return
+		}
+		if src.TokenFile != "" {
+			writeErr(w, http.StatusConflict, "the token of "+src.Name+" is in a file (token_file): change it there")
+			return
+		}
+	}
 	if req.URL != "" && req.URL != src.URL || req.Key != "" && req.Key != src.Key || req.Name != "" && req.Name != src.Name {
 		writeErr(w, http.StatusBadRequest, "the name, address and key of a source stay: remove it and add the other one")
+		return
+	}
+	if req.Token != "" {
+		src.Token = req.Token
+		note(r, "source", src.Name)
+		if a.keepToken(w, r, src) {
+			a.takeRules(w, r, src.Name)
+		}
 		return
 	}
 	src.Packs, src.Trust = req.Packs, req.Trust
@@ -272,6 +365,7 @@ func (a *API) removeRuleSource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "the source "+src.Name+" is still in tempeh.yaml: take it out there")
 		return
 	}
+	a.dropToken(r, src.Name)
 	a.listRuleSources(w, r)
 }
 

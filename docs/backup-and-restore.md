@@ -248,7 +248,8 @@ version of tempeh that made it). It restores as any other.
 
 `-secrets` seals into the export what no snapshot holds: the secrets set
 on the dashboard (the Apprise server, its destinations and key, the
-services' keys, the lists' links with a token) and the [API
+services' keys, the lists' links with a token, the key and the tokens of
+[shared rules](subscribing-to-rules.md#tokens-and-the-key)), the nodes of the rule hub, and the [API
 tokens](reporting-and-grafana.md#tokens-with-a-role), as they are when
 the export is made. Of a token only its hash is kept, as tempeh keeps
 it.

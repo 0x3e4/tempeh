@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"sync"
 	"sync/atomic"
 
@@ -330,7 +331,11 @@ func (r *Records[T]) reloadShared(always bool) error {
 			raw[k] = v
 		}
 	}
-	r.m, r.ver = r.keepValid(raw), ver
+	m := r.keepValid(raw)
+	if ver == r.ver && reflect.DeepEqual(m, r.m) {
+		return nil // as it was: nobody has to look anew
+	}
+	r.m, r.ver = m, ver
 	r.keepFile()
 	r.publish()
 	return nil
@@ -393,8 +398,11 @@ func (r *Records[T]) Reload() error {
 	if err != nil {
 		return err
 	}
+	same := reflect.DeepEqual(m, r.m)
 	r.m, r.seen = m, info
-	r.publish()
+	if !same {
+		r.publish()
+	}
 	return nil
 }
 

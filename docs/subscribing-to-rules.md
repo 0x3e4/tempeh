@@ -44,7 +44,7 @@ A new title or description needs no answer and is taken at once. The alert
 [`rule_source`](alerts-apprise.md#what-is-sent) says what a source brought.
 
 With `trust: full` the rules run as published, at once, and nothing waits.
-That suits a source of your own.
+That suits a source of your own, such as [another tempeh](#sharing-rules-between-your-own-tempehs).
 
 ## tempeh's own rules
 
@@ -57,6 +57,86 @@ over the source's, and the page lists them. The same holds for a file newer
 than the source. A pack you leave out runs as the image has it.
 
 Turn the subscription off, and the image's copy runs again.
+
+## Sharing rules between your own tempehs
+
+One tempeh can be the source of your others, its nodes: rules you write on
+it reach them within minutes. Nobody else sees them, as each node has a
+token of its own.
+
+On the one that shares, under *Rules*, *Rules you share*: name the host the
+others reach it at, then make a connection code for each of them. On a
+node, paste its code under *Subscribed rules*, *subscribe to another
+source*. The same on the command line:
+
+```sh
+tempeh ctl rule-hub on -host rules.example.com
+tempeh ctl rule-hub add office                       # prints the code, once
+tempeh ctl rule-sources add hub -join CODE           # on the other one; -join - reads it from stdin
+```
+
+```yaml
+rule_hub:
+  host: rules.example.com      # its name, with a port where it is not 443
+  name: hub                    # what a node calls the source
+  packs: [shop, added]         # none named: all, those to come too
+```
+
+The host needs a certificate the nodes trust, on tempeh or on the proxy in
+front of it, and may be the name of a site: only
+`/.tempeh/rules/v1/release.json` on it is taken. `state.bans_file` must be
+set, as the key and the nodes are kept next to it.
+
+### What is shared
+
+| | |
+| --- | --- |
+| **Your policy files** | a pack each, named after the file |
+| **Rules added on the dashboard or through the API** | together, as the pack `added` |
+| **The mode of each rule** | as it runs on the hub: put one in shadow there, and a node that trusts the hub in full has it in shadow too |
+| **Not shared** | the packs every tempeh has (also when you edited them), rules the hub is subscribed to itself, Sigma rules, exceptions and thresholds |
+
+What goes out is what the hub has loaded, so an edit by hand waits for the
+hub's own reload. While a policy file does not load, the nodes keep the
+last release and the page says why.
+
+A rule goes out as written, comments included. One that names an address
+list or a service (`client.feeds`, `client.lookups`) needs it on the node
+too.
+
+A node treats the hub as [any source](#what-a-subscription-may-change): new
+rules start in shadow, and changes to enforced ones wait. Tick *its rules
+run as published, at once* (`-trust full`) to steer the nodes from the hub
+alone. Their ids start with the source's name: `cart` runs as `hub.cart`.
+
+### Tokens and the key
+
+*Take back* (`ctl rule-hub rm office`) ends a node's access at once. It
+keeps the rules it has. A new code for a node that is connected goes into
+the same field, or `ctl rule-sources rejoin hub CODE`.
+
+The hub shows when each node last asked and whether it has the current
+rules. It stores a hash of the token, never the token, and no address of a
+node.
+
+The hub signs with a key made on first use and kept with the secrets
+(`secrets.json`, or Redis). A node takes nothing signed with another, so
+keep the key with an [export with secrets](backup-and-restore.md#with-the-secrets):
+it carries the nodes too. With the key lost, every node needs a new code,
+added after the old source is removed.
+
+A source in tempeh.yaml alone, without the dashboard, reads its token from
+a file:
+
+```yaml
+rule_sources:
+  sources:
+    - name: hub
+      url: https://rules.example.com/.tempeh/rules/v1/release.json
+      key: "ed25519:..."
+      token_file: /run/secrets/rule_hub_token
+      every: 5m                # in place of rule_sources.every; at least 1m
+```
 
 ## Other sources
 
@@ -116,6 +196,10 @@ every subscriber has the new one.
   different one with the same number.
 - **The address.** Only `https://`, no redirect, no loopback or cloud
   metadata, 8 MB at most.
+
+- **The token.** One of a [hub](#sharing-rules-between-your-own-tempehs)
+  is sent only to the address it came with. The hub answers over https
+  only, and tells anyone without a token nothing but that one is needed.
 
 When a look fails, the rules there stay as they are, the page says why, and
 tempeh tries again after 15 minutes at the latest.

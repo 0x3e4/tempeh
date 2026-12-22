@@ -486,7 +486,11 @@ type Config struct {
 		Dir     string              `yaml:"dir"`
 		Sources []rulesource.Source `yaml:"sources"`
 	} `yaml:"rule_sources"`
-	Sigma struct {
+	// RuleHub shares this machine's own policy rules with other tempehs,
+	// its nodes (docs "Subscribing to rules"). Off without a host. Applied
+	// on reload.
+	RuleHub rulesource.Hub `yaml:"rule_hub"`
+	Sigma   struct {
 		Paths []string `yaml:"paths"`
 		// CustomDir holds rules uploaded through the admin API. It must be
 		// writable (in Docker: inside the /data volume).
@@ -1457,6 +1461,12 @@ func Load(path string) (*Config, error) {
 	if err := c.EdgePush.check(); err != nil {
 		return nil, err
 	}
+	if err := c.RuleHub.Resolve(); err != nil {
+		return nil, err
+	}
+	if c.RuleHub.On() && c.State.BansFile == "" {
+		return nil, errors.New("rule_hub needs state.bans_file: its key and its nodes' tokens are kept next to it, and lost with every restart otherwise")
+	}
 	names := map[string]bool{}
 	for i := range c.Feeds.Lists {
 		if err := ResolveFeed(&c.Feeds.Lists[i], reg); err != nil {
@@ -2034,7 +2044,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 	d := &Diagnostics{}
 	// Rules read client.lookups.<id> for every service with a lookup.
 	engine.SetLookups(lookup.Defs(c.Services()))
-	rules, errs := c.policyRules()
+	rules, files, ferr, errs := c.policyRules()
 	d.PolicyErrors = errs
 	d.Policies = len(rules)
 
@@ -2073,6 +2083,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 	// Measured on the modes the rules run with.
 	d.PolicyWarnings = append(append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...), c.RoleWarnings()...)
 	rs := engine.NewRuleSet(rules, c.Thresholds.Thresholds)
+	rs.Files, rs.FilesErr = files, ferr
 	rs.Hosts = c.thresholdHosts
 	rs.FailClosed = !c.FailOpen
 	rs.SetExceptions(c.exceptions(rules, more, d))
@@ -2098,7 +2109,8 @@ func (c *Config) CustomPolicies() string {
 func (c *Config) policyPaths() []string {
 	paths := slices.Clone(c.Policies)
 	if d := c.CustomPolicies(); d != "" {
-		if _, err := os.Stat(d); err == nil {
+		// Not there yet is fine; one that cannot be read is an error.
+		if _, err := os.Stat(d); !errors.Is(err, os.ErrNotExist) {
 			paths = append(paths, d)
 		}
 	}

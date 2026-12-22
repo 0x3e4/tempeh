@@ -62,6 +62,9 @@ Commands:
   rule-sources add tempeh|<name> -url <url> -key <key> [-packs a,b] [-trust review|full]
                                   subscribe; tempeh's own rules need no -url and
                                   -key; written into tempeh.yaml
+  rule-sources add <name> -join <code>
+                                  take the rules of another tempeh of yours, with
+                                  the connection code its rule-hub gave
   rule-sources rm|sync <name>     end a subscription, or look at it now
   rule-sources diff|take|keep <rule-id>
                                   a change that waits: show it, take it, or keep
@@ -69,6 +72,12 @@ Commands:
   edge-push                       the bans a list at the CDN would hold (edge_push),
                                   those held back and why, and how the list is
   edge-push sync                  look at the CDN's list now
+  rule-hub                        the rules shared with your other tempehs
+                                  (rule_hub), and which of them have them
+  rule-hub on -host <name> [-packs a,b] | off
+                                  share them, or stop; written into tempeh.yaml
+  rule-hub add|rm <node>          a connection code for another tempeh, or take
+                                  its code back
   bypass all|<host> -for 1h [-reason text]
                                   stop enforcing for a while, at most 24h
   bypass off all|<host>           enforce again
@@ -299,6 +308,8 @@ func cmdCtl(args []string) error {
 		return c.edgePush(rest)
 	case "rule-sources":
 		return c.ruleSources(rest)
+	case "rule-hub":
+		return c.ruleHub(rest)
 	case "stats":
 		return c.stats(rest)
 	case "blocklist":

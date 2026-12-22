@@ -4,7 +4,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +18,9 @@ import (
 const ruleSourcesUsage = `usage: tempeh ctl rule-sources                              what is subscribed to, and the changes that wait
        tempeh ctl rule-sources add tempeh [-packs a,b] [-trust full]
        tempeh ctl rule-sources add NAME -url URL -key KEY [-packs a,b] [-trust full]
+       tempeh ctl rule-sources add NAME -join CODE [-packs a,b] [-trust full]
+                                                            the rules of another tempeh of yours (rule-hub); -: the code comes on stdin
+       tempeh ctl rule-sources rejoin NAME CODE             with a new code of the same one
        tempeh ctl rule-sources rm NAME
        tempeh ctl rule-sources sync NAME                    look at the source now
        tempeh ctl rule-sources diff RULE                    the change of a rule that waits
@@ -41,14 +47,30 @@ func (c *ctl) ruleSources(args []string) error {
 		fs.StringVar(&src.Key, "key", "", "the publisher's public key")
 		fs.StringVar(&src.Trust, "trust", "", "review (the default) or full")
 		packs := fs.String("packs", "", "only these packs, separated by commas")
+		join := fs.String("join", "", "the connection code of a rule hub")
 		fs.Parse(rest)
 		if *packs != "" {
 			src.Packs = strings.Split(*packs, ",")
 		}
-		if src.URL == "" && src.Key == "" {
+		code, err := joinCode(*join)
+		if err != nil {
+			return err
+		}
+		if src.URL == "" && src.Key == "" && code == "" {
 			src.Name, src.Preset = "", name
 		}
-		if err := c.do("POST", path, src, &rep); err != nil {
+		if err := c.do("POST", path, api.RuleSourceRequest{Source: src, Join: code}, &rep); err != nil {
+			return err
+		}
+	case "rejoin":
+		if len(rest) != 1 {
+			return errors.New(ruleSourcesUsage)
+		}
+		code, err := joinCode(rest[0])
+		if err != nil {
+			return err
+		}
+		if err := c.do("PUT", at, api.RuleSourceRequest{Join: code}, &rep); err != nil {
 			return err
 		}
 	case "rm":
@@ -90,6 +112,19 @@ func (c *ctl) ruleSources(args []string) error {
 	return nil
 }
 
+// joinCode is a connection code as given, or from stdin for -: there it is
+// in no shell's history and no list of processes.
+func joinCode(s string) (string, error) {
+	if s != "-" {
+		return s, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(os.Stdin, 16<<10))
+	if err == nil && len(strings.TrimSpace(string(b))) == 0 {
+		err = errors.New("no connection code on stdin")
+	}
+	return strings.TrimSpace(string(b)), err
+}
+
 func waiting(rep *api.RuleSources, id string) (source string, ch *api.RuleChange) {
 	for i := range rep.Sources {
 		for j := range rep.Sources[i].Changes {
@@ -110,6 +145,15 @@ func clean2(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+// releaseText is a release's number, or its time for a hub's: they are
+// numbered by it.
+func releaseText(n int64) string {
+	if n < 1e9 {
+		return strconv.FormatInt(n, 10)
+	}
+	return time.Unix(n, 0).Local().Format("2006-01-02 15:04")
+}
+
 func printRuleSources(rep *api.RuleSources) {
 	if len(rep.Sources) == 0 {
 		fmt.Println("no rule sources; `tempeh ctl rule-sources add tempeh` subscribes to tempeh's own rules")
@@ -122,7 +166,7 @@ func printRuleSources(rep *api.RuleSources) {
 		if !s.Checked.IsZero() {
 			checked = s.Checked.Local().Format("2006-01-02 15:04")
 		}
-		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%s\t%s\t%s\n", s.Name, s.Release, s.Rules, len(s.Changes), s.Trust, checked, clean(s.Error))
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\t%s\n", s.Name, releaseText(s.Release), s.Rules, len(s.Changes), s.Trust, checked, clean(s.Error))
 	}
 	w.Flush()
 	for _, s := range rep.Sources {

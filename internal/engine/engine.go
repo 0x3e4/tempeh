@@ -130,6 +130,11 @@ type RuleSet struct {
 	// counts as matched either way: the client sizes the request, and a
 	// few kilobytes of padding would switch the rule off.
 	FailClosed bool
+	// Files are the policy files of this machine the rules were read from,
+	// and FilesErr why some of theirs are not in the set: a rule hub shares
+	// what runs here, not what a file says by now.
+	Files    []RuleFile
+	FilesErr error
 	// Counters per rule, shared by rule ID with the set this one replaced
 	// (Engine.Swap): a reload keeps the counts, and requests still on the
 	// old set count towards them too.
@@ -143,6 +148,13 @@ type RuleSet struct {
 	// bodyValues: a rule in use, or an exception, reads body.sqli or
 	// body.xss.
 	bodyValues bool
+}
+
+// RuleFile is a policy file as it was loaded.
+type RuleFile struct {
+	Path  string
+	Added bool // made at runtime, on the dashboard
+	Text  string
 }
 
 // BodyValueReader is a rule or condition that can say whether it reads

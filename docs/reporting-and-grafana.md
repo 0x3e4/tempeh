@@ -390,9 +390,12 @@ one 401.
 | `POST /v1/rules/{id}/exceptions/test` `{"when":"…"}` | viewer | what the exception would take of the decisions in memory where the rule matched; changes nothing |
 | `GET/POST /v1/policies`, `DELETE /v1/policies/{id}` | viewer / admin | the CEL rules added at runtime, with their source and why one does not load. `POST` takes one rule's YAML, `?mode=` `shadow` (default), `enforce`, `off`, `rule`, or `keep` (the mode of the rule it replaces; shadow if new). The same id replaces the rule |
 | `GET /v1/rule-sources` | viewer | the [sources of subscribed rules](subscribing-to-rules.md#subscribing-to-rules): their release, the last look, the changes that wait, and what was not taken |
-| `POST /v1/rule-sources` `{"preset":"tempeh"}` or `{"name":"…","url":"…","key":"…"}`, `PUT`/`DELETE /v1/rule-sources/{name}` | admin | subscribe, change `packs` and `trust`, or end it; written into tempeh.yaml |
+| `POST /v1/rule-sources` `{"preset":"tempeh"}` or `{"name":"…","url":"…","key":"…"}` or `{"join":"…"}`, `PUT`/`DELETE /v1/rule-sources/{name}` | admin | subscribe, change `packs` and `trust` (or the token, with a new `join`), or end it; written into tempeh.yaml |
 | `POST /v1/rule-sources/{name}/sync` | admin | look at the source now |
 | `POST /v1/rule-sources/{name}/changes/{id}` `{"hash":"…","take":true}` | admin | take the change of an enforced rule, or keep the rule (`false`); `hash` is the change's as listed, so one that changed since is refused |
+| `GET /v1/rule-hub` | viewer | the [rules shared with your other tempehs](subscribing-to-rules.md#sharing-rules-between-your-own-tempehs): what is published, the packs there are, and the nodes with when each last asked |
+| `PUT /v1/rule-hub` `{"host":"…","packs":[]}`, `DELETE /v1/rule-hub` | admin | share them, or stop; written into tempeh.yaml |
+| `POST /v1/rule-hub/nodes` `{"name":"…"}`, `DELETE /v1/rule-hub/nodes/{id}` | admin | make a node and its connection code (`code`, in this answer only), or take it back |
 | `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up, `warnings` rules too costly for ordinary large requests |
 | `GET /v1/thresholds` | viewer | the score thresholds for every host, and the hosts with their own (`thresholds.hosts`), the closest first: what decides them and which of the three each entry sets |
 | `POST /v1/thresholds/preview` | viewer | what the rules would decide over the last 24 hours' decisions in memory with other thresholds (`challenge`, `tarpit`, `block`, and `host` for one host's own): how many would end differently, from what to what, with some request ids ([The score thresholds](changing-things-from-the-dashboard.md#the-score-thresholds)) |

@@ -37,10 +37,13 @@ const sectionSealed = "sealed"
 // and the API tokens made with a role (their hashes; a token is never
 // kept).
 type SealedSecrets struct {
-	Secrets map[string]string  `json:"secrets"`
-	Tokens  []state.TokenEntry `json:"tokens"`
-	Sealed  time.Time          `json:"sealed"`
-	By      string             `json:"by,omitempty"`
+	// HubNodes are the nodes of the rule hub, with the hashes of their
+	// tokens, as of the API tokens.
+	HubNodes []state.HubNode    `json:"hub_nodes,omitempty"`
+	Secrets  map[string]string  `json:"secrets"`
+	Tokens   []state.TokenEntry `json:"tokens"`
+	Sealed   time.Time          `json:"sealed"`
+	By       string             `json:"by,omitempty"`
 }
 
 // BackupExport is the body of POST /v1/backups/{id}/export: a passphrase
@@ -105,6 +108,9 @@ func (a *API) secretsNow(by string) ([]byte, []string) {
 	if a.Tokens != nil {
 		s.Tokens = a.Tokens.List()
 	}
+	if a.RuleHub != nil {
+		s.HubNodes, _ = a.RuleHub.Nodes().List()
+	}
 	names := make([]string, 0, len(s.Secrets)+len(s.Tokens))
 	for n := range s.Secrets {
 		names = append(names, n)
@@ -112,6 +118,9 @@ func (a *API) secretsNow(by string) ([]byte, []string) {
 	sort.Strings(names)
 	for _, t := range s.Tokens {
 		names = append(names, "token "+t.ID)
+	}
+	for _, n := range s.HubNodes {
+		names = append(names, "node "+n.ID)
 	}
 	b, _ := json.Marshal(s)
 	return b, names
@@ -187,6 +196,12 @@ func openSecrets(snap *backup.Snapshot, passphrase string) (SealedSecrets, error
 		}
 		ids[t.ID] = true
 	}
+	for _, n := range s.HubNodes {
+		if !state.ValidHubNode(n) || ids["node "+n.ID] {
+			return SealedSecrets{}, fmt.Errorf("the secrets hold a node %.20q of the rule hub that is not one tempeh makes", n.ID)
+		}
+		ids["node "+n.ID] = true
+	}
 	return s, nil
 }
 
@@ -216,7 +231,14 @@ func (a *API) secretsFit(s SealedSecrets) (int, error) {
 	if code, err := check("secrets", len(names), a.Secrets != nil, func() error { return a.Secrets.Fits(names) }); err != nil {
 		return code, err
 	}
-	return check("API tokens", len(ids), a.Tokens != nil, func() error { return a.Tokens.Fits(ids) })
+	if code, err := check("API tokens", len(ids), a.Tokens != nil, func() error { return a.Tokens.Fits(ids) }); err != nil {
+		return code, err
+	}
+	nodes := make([]string, 0, len(s.HubNodes))
+	for _, n := range s.HubNodes {
+		nodes = append(nodes, n.ID)
+	}
+	return check("nodes of the rule hub", len(nodes), a.RuleHub != nil, func() error { return a.RuleHub.Nodes().Fits(nodes) })
 }
 
 // putSecrets sets the secrets and tokens opened, over those of the same
@@ -236,6 +258,14 @@ func (a *API) putSecrets(s SealedSecrets, by string) ([]string, error) {
 		}
 		for _, t := range s.Tokens {
 			set = append(set, "token "+t.ID)
+		}
+	}
+	if len(s.HubNodes) > 0 {
+		if err := a.RuleHub.Nodes().AddMany(s.HubNodes); err != nil {
+			return set, fmt.Errorf("nodes of the rule hub: %w", err)
+		}
+		for _, n := range s.HubNodes {
+			set = append(set, "node "+n.ID)
 		}
 	}
 	return set, nil

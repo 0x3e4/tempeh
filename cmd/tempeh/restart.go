@@ -49,6 +49,7 @@ var reloaded = map[string]bool{
 	"dashboard.oidc.ask_name":  true,  // the sign-in pages read the current config
 	"dashboard.mcp.listen":     false, // the MCP listener, its store and key are made at the start
 	"rule_sources":             true,  // BuildRules; the syncer reads the current config
+	"rule_hub":                 true,  // the hub reads the current config
 	"write_config":             true,  // the API reads the current config
 	"rule_modes":               true,  // BuildRules
 	"edge_push":                true,  // the pusher reads the current config

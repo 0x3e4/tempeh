@@ -71,6 +71,10 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 			settings("Cache purges of the last hour", []string{"cache_purges"}, stateFile(cfg, "cache-purges.json")),
 			settings("Secrets set on the dashboard (Apprise, service keys)", []string{"secrets"}, stateFile(cfg, "secrets.json")),
 		}
+		if cfg.RuleHub.On() {
+			out = append(out, settings("The rules shared with other tempehs, and its nodes (hashes of their tokens)", []string{"rule_hub_nodes", "rule_hub_looks", "rules:hub"},
+				stateFile(cfg, "rule-hub-nodes.json"), stateFile(cfg, "rule-hub-looks.json"), stateFile(cfg, "rule-hub.json")))
+		}
 		if lookupsOn(cfg) {
 			gn := api.Storage{What: "The lookups' answers and the day's counts (GreyNoise, AbuseIPDB, ...)", Where: "memory", Note: "this worker's own, lost on restart"}
 			if redis {

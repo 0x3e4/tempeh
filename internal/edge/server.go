@@ -59,6 +59,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/robots"
 	"github.com/0x3e4/tempeh/internal/rollout"
 	"github.com/0x3e4/tempeh/internal/room"
+	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/sitestyle"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -160,6 +161,8 @@ type Server struct {
 	// Shares are the links that show one decision to someone without the
 	// dashboard (nil: share.enabled is off).
 	Shares *state.Shares
+	// RuleHub shares the rules with other tempehs (rule_hub); nil: none.
+	RuleHub RuleHub
 	// Networks finds a client's network (nil: geoip.asn_database is off).
 	Networks *geo.DB
 	// Feeds are the address lists rules can ask about (nil: none).
@@ -216,6 +219,8 @@ type Server struct {
 	mcpRates *state.Rates
 	// shareRates counts the shared-link pages each client opens.
 	shareRates *state.Rates
+	// hubRates counts the looks at the hub's rules, by node and by client.
+	hubRates *state.Rates
 	// mcpBuffered is how many bytes MCP messages being read may take
 	// (reserved at their Content-Length, else max_body), against
 	// mcpBufferBudget; mcpHeld is the same per client, against mcpClientShare.
@@ -309,6 +314,7 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 	s.operators = state.NewRates(10_000)
 	s.mcpRates = state.NewRates(100_000)
 	s.shareRates = state.NewRates(10_000)
+	s.hubRates = state.NewRates(10_000)
 	s.mcpSessions = newSessions(100_000)
 	if cfg.Costs.Learn {
 		s.Costs = cost.NewLearner(1000, cfg.Costs.MaxRoutes)
@@ -576,6 +582,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// classical connection, goes on to the 421 below like any request.
 	if s.Shares != nil && !auth && strings.HasPrefix(r.URL.Path, SharePath) && !(s.pq.required(stats.Host(r.Host)) && classicalTLS(r)) {
 		s.serveShare(w, r)
+		return
+	}
+
+	if r.URL.Path == rulesource.HubPath && s.RuleHub != nil && !auth && s.forRuleHub(r) && !(s.pq.required(stats.Host(r.Host)) && classicalTLS(r)) {
+		s.serveRuleHub(w, r)
 		return
 	}
 

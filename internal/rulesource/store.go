@@ -166,6 +166,9 @@ func Fetch(ctx context.Context, c *http.Client, src Source, etag string) (rel *R
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
+	if src.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+src.Token)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		var ue *url.Error
@@ -180,6 +183,10 @@ func Fetch(ctx context.Context, c *http.Client, src Source, etag string) (rel *R
 		return nil, "", etag, ErrNotModified
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return nil, "", "", fmt.Errorf("download: HTTP %d, a redirect: name the address it leads to", resp.StatusCode)
+	case resp.StatusCode == http.StatusUnauthorized && src.Token != "":
+		return nil, "", "", errors.New("the source does not know this token (HTTP 401): it was taken back, or belongs to another; ask for a new connection code")
+	case resp.StatusCode == http.StatusUnauthorized:
+		return nil, "", "", errors.New("the source is private (HTTP 401): subscribe with the connection code it gives")
 	case resp.StatusCode != http.StatusOK:
 		return nil, "", "", fmt.Errorf("download: HTTP %d", resp.StatusCode)
 	}

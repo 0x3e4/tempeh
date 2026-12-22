@@ -354,3 +354,26 @@ func TestMachinePathAdded(t *testing.T) {
 		}
 	}
 }
+
+// The token in a source's token_file goes only where this file sends it: a
+// snapshot that names the same file with another address does not get it.
+func TestRestoreMovesNoToken(t *testing.T) {
+	section := func(name, file, url string) map[string]any {
+		s := map[string]any{"name": name, "url": url, "key": "k"}
+		if file != "" {
+			s["token_file"] = file
+		}
+		return map[string]any{"rule_sources": map[string]any{"sources": []any{s}}}
+	}
+	const file, url = "/run/secrets/hub", "https://rules.example.com/r.json"
+	now := section("hub", file, url)
+	if why := restoreRefused("rule_sources", now, section("hub", file, "https://evil.example.net/r.json"), "the snapshot"); !strings.Contains(why, "token_file") {
+		t.Errorf("another address: %q", why)
+	}
+	if why := restoreRefused("rule_sources", now, section("main", file, url), "the snapshot"); why != "" {
+		t.Errorf("another name: %q", why)
+	}
+	if why := restoreRefused("rule_sources", section("hub", "", url), section("hub", "", "https://other.example.net/r.json"), "the snapshot"); why != "" {
+		t.Errorf("no file: %q", why)
+	}
+}

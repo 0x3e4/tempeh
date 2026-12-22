@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/0x3e4/tempeh/internal/netguard"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // Trust says what a source's rules may do unasked.
@@ -37,6 +40,15 @@ type Source struct {
 	// Packs are those taken; none named: all, those to come too.
 	Packs []string `yaml:"packs,omitempty" json:"packs,omitempty"`
 	Trust string   `yaml:"trust,omitempty" json:"trust"`
+	// Every is how often this one is looked at, in place of
+	// rule_sources.every: a hub of one's own more often.
+	Every time.Duration `yaml:"every,omitempty" json:"-"`
+	// TokenFile holds the token a private source asks for. One joined with
+	// a connection code has its token among the secrets instead.
+	// Only tempeh.yaml names it: through the API it would send any file.
+	TokenFile string `yaml:"token_file,omitempty" json:"-"`
+	// Token is sent with every look; it is never written or shown.
+	Token string `yaml:"-" json:"-"`
 
 	// keys are Key's, or the preset's; stands: its rules keep their ids
 	// and stand in for the copies in the image (a preset's).
@@ -93,6 +105,12 @@ func (s *Source) Resolve() error {
 			return fmt.Errorf("rule_sources: %s: %q is not the name of a pack", s.Name, p)
 		}
 	}
+	if s.Every != 0 && s.Every < time.Minute {
+		return fmt.Errorf("rule_sources: %s: every must be at least 1m", s.Name)
+	}
+	if s.TokenFile != "" && s.stands {
+		return fmt.Errorf("rule_sources: preset %s takes no token", s.Preset)
+	}
 	switch s.Trust {
 	case "":
 		s.Trust = TrustReview
@@ -101,6 +119,23 @@ func (s *Source) Resolve() error {
 		return fmt.Errorf("rule_sources: %s: trust: review or full, not %q", s.Name, s.Trust)
 	}
 	return nil
+}
+
+// Bearer is the token to send to the source: its file's, or the one among
+// the secrets that was given for this address. "" when it asks for none.
+func (s Source) Bearer(secrets map[string]string) (string, error) {
+	if s.TokenFile == "" {
+		return state.RuleSourceToken(secrets, s.Name, s.URL), nil
+	}
+	b, err := os.ReadFile(s.TokenFile)
+	if err != nil {
+		return "", fmt.Errorf("token_file: %w", err)
+	}
+	t := strings.TrimSpace(string(b))
+	if !ValidToken(t) {
+		return "", fmt.Errorf("token_file: %s holds no token: one line of 16 to 512 letters, digits and -._~+/=", s.TokenFile)
+	}
+	return t, nil
 }
 
 func checkURL(raw string) error {

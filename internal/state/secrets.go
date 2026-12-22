@@ -45,6 +45,27 @@ var SecretIntelKey = regexp.MustCompile(`^intel\.[a-z0-9][a-z0-9-]{0,31}\.key$`)
 
 const maxIntelSecrets = 32
 
+// SecretRuleSource is the start of the name of a private rule source's
+// token: rule_sources.token.<the source's name>. It is kept with the
+// address it is for (RuleSourceToken), and sent nowhere else.
+const SecretRuleSource = "rule_sources.token."
+
+// SecretRuleHub is the private key this tempeh signs the rules with that it
+// shares (rule_hub).
+const SecretRuleHub = "rule_hub.key"
+
+const maxRuleSourceSecrets = 64
+
+// RuleSourceToken is the token of the source name for the address url, ""
+// when there is none.
+func RuleSourceToken(values map[string]string, name, url string) string {
+	at, token, _ := strings.Cut(values[SecretRuleSource+name], " ")
+	if at != url {
+		return ""
+	}
+	return token
+}
+
 // SecretNames are the names a secret may have, besides the lists' links
 // (SecretFeedURL).
 var SecretNames = []string{SecretAppriseURL, SecretAppriseURLs, SecretAppriseKey, SecretGreyNoise}
@@ -60,7 +81,7 @@ func NewSecrets(file string, onChange func(map[string]string)) (*Secrets, error)
 	if onChange != nil {
 		hook = func(m map[string]SecretEntry) { onChange(values(m)) }
 	}
-	r, err := newRecords(file, len(SecretNames)+maxFeedSecrets+maxIntelSecrets, func(name string, e SecretEntry) bool {
+	r, err := newRecords(file, len(SecretNames)+maxFeedSecrets+maxIntelSecrets+maxRuleSourceSecrets+1, func(name string, e SecretEntry) bool {
 		return ValidSecret(name, e.Value)
 	}, hook)
 	if err != nil {
@@ -117,7 +138,8 @@ func (x *Secrets) Gen() uint64 {
 // value.
 func ValidSecret(name, value string) bool {
 	named := slices.Contains(SecretNames, name) || strings.HasPrefix(name, SecretFeedURL) && len(name) <= len(SecretFeedURL)+64 ||
-		SecretIntelKey.MatchString(name)
+		SecretIntelKey.MatchString(name) || name == SecretRuleHub ||
+		strings.HasPrefix(name, SecretRuleSource) && len(name) > len(SecretRuleSource) && len(name) <= len(SecretRuleSource)+32
 	return named && value != "" && len(value) <= maxSecret
 }
 

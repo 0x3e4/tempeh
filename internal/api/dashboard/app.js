@@ -7192,10 +7192,12 @@
   // A rule id that ends so is the new version of an enforced rule, which
   // runs in shadow beside it until someone takes it (internal/rulesource).
   const NEXT = "@next";
+  let joined = new Set(); // the names of the sources there are
 
   function renderRuleSources(rep) {
     const may = allowed.admin && rep.writes;
     const list = (rep.sources || []).filter((s) => !isGone("source:" + s.name));
+    joined = new Set(list.map((s) => s.name));
     const offered = (rep.presets || []).concat((rep.sources || []).filter((s) => s.preset && isGone("source:" + s.name)));
     $("source-box").hidden = !may;
     $("sources-note").hidden = !allowed.admin || rep.writes;
@@ -7237,7 +7239,7 @@
         el("td", {}, title(s), el("span", { class: "fact__sub" }, el("span", { class: "url-breaks", translate: "no" }, clean(s.url)))),
         el("td", { class: "nowrap" }, state(s)),
         el("td", { class: "num opt" }, s.release ? fmt(s.rules) : ""),
-        el("td", { class: "opt nowrap meta" }, s.release ? [tr("no. {n}", { n: fmt(s.release) }), s.created ? [", ", el("time", { datetime: s.created, title: stamp(s.created) }, relative(s.created))] : null] : ""),
+        el("td", { class: "opt nowrap meta" }, s.release ? [s.release < 1e9 ? tr("no. {n}", { n: fmt(s.release) }) : null, s.created ? [s.release < 1e9 ? ", " : null, el("time", { datetime: s.created, title: stamp(s.created) }, relative(s.created))] : null] : ""),
         el("td", { class: "opt nowrap meta" }, s.checked ? el("time", { datetime: s.checked, title: stamp(s.checked) }, relative(s.checked)) : ""),
         el("td", { class: "nowrap wrap-narrow" }, allowed.admin ? el("span", { class: "acts" },
           el("button", { type: "button", class: "link", onclick: () => doing(() => write("POST", at(s) + "/sync"), tr("Looked at {source}.", { source: title(s) })) }, tr("look now")),
@@ -7297,6 +7299,115 @@
       ev.target.reset();
       $("source-box").open = false;
     });
+  });
+
+  // A connection code brings the address, the key and a token. For a source
+  // that is here already it is a new token.
+  $("join-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const join = $("join-code").value.replace(/\s+/g, "");
+    let name = "";
+    try {
+      name = JSON.parse(atob(join.replace(/^tempeh-join-1\./, "").replace(/-/g, "+").replace(/_/g, "/"))).n || "";
+    } catch { /* said below */ }
+    if (!name) {
+      say(tr("Paste the whole connection code: it starts with tempeh-join-1."), true);
+      $("join-code").focus();
+      return;
+    }
+    gone.delete("source:" + name);
+    const here = joined.has(name);
+    const trust = $("join-full").checked ? "full" : "review";
+    doing(() => here ? write("PUT", "api/rule-sources/" + encodeURIComponent(name), JSON.stringify({ join })) : write("POST", "api/rule-sources", JSON.stringify({ join, trust })),
+      here ? tr("{source} has the new connection code.", { source: clean(name) }) : tr("Subscribed to {source}.", { source: clean(name) })).then((ok) => {
+      if (!ok) return;
+      ev.target.reset();
+      $("source-box").open = false;
+    });
+  });
+
+  // ---- rules shared with others (rule_hub) -----------------------------------
+
+  let hubNow = {};
+
+  function renderRuleHub(rep) {
+    hubNow = rep;
+    const may = allowed.admin && rep.writes;
+    $("hub-block").hidden = !rep.on && !allowed.admin;
+    $("hub-note").hidden = !allowed.admin || rep.writes;
+    $("hub-note").textContent = rep.writes ? "" : tr("tempeh.yaml is not written here ({why}): change rule_hub there and reload.", { why: clean(rep.why || "") });
+    $("hub-form").hidden = !may;
+    $("hub-node-form").hidden = !allowed.admin || !rep.on;
+    if (!rep.on) $("hub-code").hidden = true;
+    $("hub-save").textContent = rep.on ? tr("save") : tr("turn on");
+    if (document.activeElement !== $("hub-host") && $("hub-host").value === ($("hub-host").dataset.was || "")) $("hub-host").value = rep.host || "";
+    $("hub-host").dataset.was = rep.host || "";
+    const nodes = (rep.nodes || []).filter((n) => !isGone("node:" + n.id));
+    $("hub-meta").textContent = !rep.on ? "" : nodes.length === 1 ? tr("{n} node", { n: fmt(1) }) : tr("{n} nodes", { n: fmt(nodes.length) });
+    if (!rep.on) {
+      $("hub").replaceChildren();
+      return;
+    }
+    const put = (change, done) => doing(() => write("PUT", "api/rule-hub", JSON.stringify({ host: rep.host, name: rep.name, packs: rep.offers.every((o) => o.shared) ? [] : rep.offers.filter((o) => o.shared).map((o) => o.name), ...change })), done);
+    const packs = rep.offers.length ? el("fieldset", { class: "source-packs" }, el("legend", { class: "field__label" }, tr("packs")),
+      rep.offers.map((p) => el("label", { class: "check" },
+        el("input", { type: "checkbox", checked: p.shared, disabled: !may, onchange: (ev) => {
+          const names = rep.offers.filter((o) => o.name === p.name ? ev.target.checked : o.shared).map((o) => o.name);
+          if (!names.length) {
+            ev.target.checked = true;
+            say(tr("Share at least one pack, or turn sharing off."), true);
+            return;
+          }
+          put({ packs: names.length === rep.offers.length ? [] : names }, ev.target.checked ? tr("The pack {pack} is shared.", { pack: clean(p.name) }) : tr("The pack {pack} is shared no more.", { pack: clean(p.name) }));
+        } }), el("span", {}, el("span", { translate: "no" }, clean(p.name)), " ", el("span", { class: "meta" }, fmt(p.rules))))))
+      : el("p", { class: "meta" }, tr("There is nothing of your own to share yet: add a rule on this page, or a policy file. The rules every tempeh has are not shared."));
+    const state = (n) => !n.seen ? mark("off", tr("not connected yet")) : n.current ? mark("ok", tr("current")) : mark("warn", tr("behind"));
+    full($("hub"),
+      rep.error ? el("p", { class: "source-error" }, clean(rep.error)) : null,
+      el("p", { class: "meta" }, el("span", { class: "url-breaks", translate: "no" }, clean(rep.url)),
+        rep.created ? [" ", tr("published"), " ", el("time", { datetime: rep.created, title: stamp(rep.created) }, relative(rep.created))] : null,
+        may ? [" ", sureButton(tr("turn off"), () => doing(() => write("DELETE", "api/rule-hub"), tr("Rules are shared no more.")), "hub:off")] : null),
+      el("div", { class: "source-set" }, packs),
+      nodes.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("node")), el("th", { scope: "col" }, tr("state")), el("th", { scope: "col", class: "opt" }, tr("asked")),
+          el("th", { scope: "col", class: "opt" }, tr("added")), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("Actions"))))),
+        el("tbody", {}, nodes.map((n) => el("tr", { key: n.id },
+          el("td", { translate: "no" }, clean(n.name)),
+          el("td", { class: "nowrap" }, state(n)),
+          el("td", { class: "opt nowrap meta" }, n.seen ? el("time", { datetime: n.seen, title: stamp(n.seen) }, relative(n.seen)) : ""),
+          el("td", { class: "opt nowrap meta" }, el("time", { datetime: n.added, title: stamp(n.added) }, relative(n.added)), n.by ? [", ", clean(n.by)] : null),
+          el("td", { class: "nowrap wrap-narrow" }, allowed.admin ? sureButton(tr("take back"), () => doing(removal("node:" + n.id, "api/rule-hub/nodes/" + encodeURIComponent(n.id)),
+            tr("{node} gets no more rules. It keeps those it has.", { node: clean(n.name) })), "node:" + n.id) : null)))))) : null);
+  }
+
+  $("hub-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const host = $("hub-host").value.trim();
+    if (!host) {
+      say(tr("Name the host your other tempehs reach this one at, such as rules.example.com."), true);
+      $("hub-host").focus();
+      return;
+    }
+    const offers = hubNow.offers || [];
+    const packs = !hubNow.on || offers.every((o) => o.shared) ? [] : offers.filter((o) => o.shared).map((o) => o.name);
+    doing(() => write("PUT", "api/rule-hub", JSON.stringify({ host, name: hubNow.name || "", packs })), hubNow.on ? tr("Saved.") : tr("Rules are shared. Make a connection code for each of your other tempehs."));
+  });
+
+  $("hub-node-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("hub-node").value.trim();
+    if (!name) {
+      say(tr("Name the other tempeh, as you want to find it here."), true);
+      $("hub-node").focus();
+      return;
+    }
+    doing(async () => {
+      const made = await write("POST", "api/rule-hub/nodes", JSON.stringify({ name }));
+      $("hub-code").replaceChildren(el("p", { class: "meta" }, tr("Paste this on {node}, under Rules, subscribe to another source. It is not shown again, and whoever has it reads the rules.", { node: clean(name) }), " ", copyButton(made.code)),
+        el("pre", { class: "quick__yaml" }, el("code", { translate: "no" }, clean(made.code))));
+      $("hub-code").hidden = false;
+      $("hub-node").value = "";
+    }, tr("Made a connection code for {node}.", { node: clean(name) }));
   });
 
   // ---- rules -----------------------------------------------------------------
@@ -10277,7 +10388,7 @@
     // The statistics compare with the window before; the rest need not.
     const statsPath = "api/stats?window=" + state.window + "&top=10";
     const compare = state.page === "statistics" ? "&compare=1" : "";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep, proposalRep, sourceRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep, proposalRep, sourceRep, hubRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + compare + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -10317,6 +10428,7 @@
       featureOn("cache") ? api("api/cache") : null,
       state.page === "settings" && state.sec === "mcp" ? api("api/mcp/proposals") : null,
       state.page === "rules" ? api("api/rule-sources") : null,
+      state.page === "rules" ? api("api/rule-hub") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -10329,6 +10441,8 @@
       renderRules();
       if (sourceRep.status === "fulfilled" && sourceRep.value) renderRuleSources(sourceRep.value);
       else if (sourceRep.status === "rejected") stale($("sources"), "api/rule-sources", sourceRep.reason);
+      if (hubRep.status === "fulfilled" && hubRep.value) renderRuleHub(hubRep.value);
+      else if (hubRep.status === "rejected") stale($("hub"), "api/rule-hub", hubRep.reason);
       if (added.status === "fulfilled" && uploaded.status === "fulfilled") syncEditing(); // a list that failed to come says nothing of what was deleted
     }
     if (roomsRep.status === "fulfilled" && roomsRep.value) {

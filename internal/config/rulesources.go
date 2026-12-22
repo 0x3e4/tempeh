@@ -63,8 +63,9 @@ func (c *Config) PolicyFiles() []string {
 // policyRules loads the policy files and what the rule sources brought. A
 // file that is one of a source's own, unchanged, is left out: the source's
 // rules stand in for it. Otherwise a file's rule wins over one of the same
-// id from a source.
-func (c *Config) policyRules() ([]engine.Rule, []error) {
+// id from a source. It also gives the files that were loaded, and the first
+// error of one that was not, or not whole.
+func (c *Config) policyRules() ([]engine.Rule, []engine.RuleFile, error, []error) {
 	type brought struct {
 		src rulesource.Source
 		st  *rulesource.State
@@ -79,15 +80,22 @@ func (c *Config) policyRules() ([]engine.Rule, []error) {
 			from = append(from, brought{s, st})
 		}
 	}
+	var loaded []engine.RuleFile
+	added := c.CustomPolicies()
 	files, ferrs := policy.LoadPathsExcept(c.policyPaths(), func(file string, data []byte) bool {
 		for _, b := range from {
 			if b.st.CopyOf(b.src, file, data) {
 				return true
 			}
 		}
+		loaded = append(loaded, engine.RuleFile{Path: file, Text: string(data), Added: added != "" && filepath.Dir(file) == filepath.Clean(added)})
 		return false
 	})
 	errs = append(errs, ferrs...)
+	var ferr error
+	if len(ferrs) > 0 {
+		ferr = ferrs[0]
+	}
 	ids := make(map[string]bool, len(files))
 	for _, r := range files {
 		ids[r.Meta().ID] = true
@@ -97,5 +105,5 @@ func (c *Config) policyRules() ([]engine.Rule, []error) {
 		got, gerrs := b.st.Load(b.src, rulesource.StateFile(c.RuleSourcesDir(), b.src.Name), func(id string) bool { return ids[id] })
 		rules, errs = append(rules, got...), append(errs, gerrs...)
 	}
-	return append(rules, files...), errs
+	return append(rules, files...), loaded, ferr, errs
 }

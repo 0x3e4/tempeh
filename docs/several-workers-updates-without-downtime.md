@@ -63,6 +63,7 @@ Shared through files in `/data`, changed under a lock:
 | **Bans** | `ctl ban` on any worker applies on all of them within `cluster.sync` (1 s). Hits add up. |
 | **Rule modes and exceptions, uploaded and synced Sigma rules** | `ctl rule`, `ctl except`, `ctl sigma add/rm` and `ctl sigma sync` on any worker; the others reload. One worker downloads the SigmaHQ rules for all. |
 | **Subscribed rules** | one worker looks at the [sources](subscribing-to-rules.md#subscribing-to-rules) for all, and a change taken or kept on any worker holds on each. |
+| **Shared rules** | one worker publishes them for [your other tempehs](subscribing-to-rules.md#sharing-rules-between-your-own-tempehs), and every worker hands them out. |
 | **Decisions and stats** | each worker writes its own event log (`events.<node>.jsonl`) and reads the others'. |
 | **Tokens** | the first worker creates them; the others use them. |
 

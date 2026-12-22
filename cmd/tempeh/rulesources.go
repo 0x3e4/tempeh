@@ -39,7 +39,9 @@ type sourceSyncer struct {
 	log    *slog.Logger
 	client *http.Client
 	cl     *cluster.Cluster // nil: the workers share the directory
-	mu     sync.Mutex       // one at a time in this process
+	// secrets holds the tokens of private sources.
+	secrets func() map[string]string
+	mu      sync.Mutex // one at a time in this process
 }
 
 const (
@@ -186,6 +188,9 @@ func (s *sourceSyncer) sync(ctx context.Context, src rulesource.Source, force bo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	every := s.cfg().RuleSources.Every
+	if src.Every > 0 {
+		every = src.Every
+	}
 	start := time.Now()
 	due := func(st sourceStatus) bool { return force || every > 0 && !time.Now().Before(st.Next) }
 	if !due(s.readStatus(src)) {
@@ -221,7 +226,9 @@ func (s *sourceSyncer) sync(ctx context.Context, src rulesource.Source, force bo
 		}
 		var got *rulesource.Release
 		var gotText string
-		got, gotText, tag, ferr = rulesource.Fetch(ctx, s.client, src, tag)
+		if src.Token, ferr = src.Bearer(s.secrets()); ferr == nil {
+			got, gotText, tag, ferr = rulesource.Fetch(ctx, s.client, src, tag)
+		}
 		if ferr == nil {
 			ferr = rulesource.Accepts(prev, src, got, gotText)
 		}

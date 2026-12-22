@@ -876,6 +876,9 @@ details.room-form[open] > summary { color: inherit; }
 .source-list { margin: var(--space-xs) 0; padding-left: var(--space-md); }
 .source-error { color: var(--color-error); }
 .source-head { margin-top: var(--space-lg); }
+#hub p { overflow-wrap: anywhere; } /* the address, on a phone */
+#hub-block .route-form, #hub-code { margin-top: var(--space-md); }
+#hub-code .quick__yaml code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .source-changes { display: grid; gap: var(--space-md); margin: var(--space-sm) 0 0; padding: 0; list-style: none; }
 .source-changes > li { min-width: 0; padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); overflow-wrap: anywhere; }
 .source-changes .route-more[open] { grid-template-columns: minmax(0, 1fr); } /* a long line scrolls in its box */

@@ -115,6 +115,8 @@ type API struct {
 	EdgePush *edgepush.Pusher
 	// SignedIn is where the dashboard is used from, for EdgePush (optional).
 	SignedIn *state.SignedIn
+	// RuleHub shares this machine's rules with its nodes (optional).
+	RuleHub RuleHubber
 	// SigmaStore passes uploaded Sigma rules on to workers on other hosts
 	// (cluster.redis; optional): rule id, YAML.
 	SigmaStore state.Store
@@ -228,6 +230,11 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/rule-sources/{name}", write(a.removeRuleSource))
 	mux.HandleFunc("POST /v1/rule-sources/{name}/sync", write(a.syncRuleSource))
 	mux.HandleFunc("POST /v1/rule-sources/{name}/changes/{id}", write(a.decideRuleChange))
+	mux.HandleFunc("GET /v1/rule-hub", read(a.getRuleHub))
+	mux.HandleFunc("PUT /v1/rule-hub", write(a.setRuleHub))
+	mux.HandleFunc("DELETE /v1/rule-hub", write(a.removeRuleHub))
+	mux.HandleFunc("POST /v1/rule-hub/nodes", write(a.addHubNode))
+	mux.HandleFunc("DELETE /v1/rule-hub/nodes/{id}", write(a.removeHubNode))
 	mux.HandleFunc("GET /v1/bans", read(a.listBans))
 	mux.HandleFunc("GET /v1/anomalies", read(a.listAnomalies))
 	mux.HandleFunc("GET /v1/anomalies/{id}", read(a.getAnomaly))

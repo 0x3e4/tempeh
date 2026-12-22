@@ -329,7 +329,9 @@ func expand(paths []string, errs *[]error) []string {
 			continue
 		}
 		_ = filepath.WalkDir(p, func(path string, d os.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && isYAML(path) {
+			if err != nil {
+				*errs = append(*errs, err) // its rules are missing: say so
+			} else if !d.IsDir() && isYAML(path) {
 				files = append(files, path)
 			}
 			return nil

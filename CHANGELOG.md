@@ -10,10 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Blocking at the CDN, first half (`edge_push`, off by default): tempeh shows which bans of addresses a list at Cloudflare would hold, so that Cloudflare could refuse those clients at its edge, and which it holds back and why. Held back are bans that touch a trusted proxy, a CDN's own ranges, what `edge_push.never` names or an address the dashboard was used from in the last day, and bans that are short, wide or not public. `mode: dry_run` reads the list and writes nothing. See it with `tempeh ctl edge-push`, `GET /v1/edge-push`, in the status and in the metrics `tempeh_edge_push_*`. See docs/blocking-at-the-cdn.md.
+- [Rules shared between your own tempehs](docs/subscribing-to-rules.md#sharing-rules-between-your-own-tempehs) (`rule_hub`): one tempeh publishes your own policy files and the rules added on its dashboard, signed, to your others. Each connects with one connection code, has a token of its own that you can take back, and looks every five minutes. On the *Rules* page, with `tempeh ctl rule-hub`, or through `/v1/rule-hub`.
+- A source of [subscribed rules](docs/subscribing-to-rules.md) can have a token (`token_file`, or the one of a connection code) and its own `every`.
 
 ### Changed
 
 - `POST /v1/bans` refuses a reason that starts with `agent canary:`, as it already did for `repeat offender:` and `MCP:`: who made a ban is told by it.
+
+### Fixed
+
+- A policy directory, or one in it, that cannot be read is reported when the rules load. Its rules were missing without a word.
 
 ## [0.51.0] - 2026-12-22
 

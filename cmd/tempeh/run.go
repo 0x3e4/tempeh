@@ -288,6 +288,11 @@ func cmdRun(args []string) error {
 			return err
 		}
 	}
+	// The tempehs that take this one's rules (rule_hub).
+	hubNodes, err := state.NewHubNodes(stateFile(cfg, "rule-hub-nodes.json"), stateFile(cfg, "rule-hub-looks.json"))
+	if err != nil {
+		return err
+	}
 	var mcpStore *state.MCP // the MCP server's grants (dashboard.mcp)
 	if cfg.Dashboard.MCP.Enabled() {
 		if mcpStore, err = state.NewMCP(func(name string) string { return stateFile(cfg, name) }); err != nil {
@@ -312,6 +317,7 @@ func cmdRun(args []string) error {
 		ruleExceptions.Pend()
 		tokens.Pend()
 		secrets.Pend()
+		hubNodes.Pend()
 		offenders.Pend()
 		proofsSeen.Pend()
 		signedInFrom.Pend()
@@ -335,6 +341,7 @@ func cmdRun(args []string) error {
 			func() error { return ruleExceptions.Share(cl.Set("rule_exceptions")) },
 			func() error { return tokens.Share(cl.Set("api_tokens")) },
 			func() error { return secrets.Share(cl.Set("secrets")) },
+			func() error { return hubNodes.Share(cl.Set("rule_hub_nodes"), cl.Set("rule_hub_looks")) },
 			func() error { return offenders.Share(cl.Set("offenders")) },
 			func() error { return proofsSeen.Share(cl.Set("proofs_seen")) },
 			func() error { return signedInFrom.Share(cl.Set("signed_in")) },
@@ -525,6 +532,8 @@ func cmdRun(args []string) error {
 	srv.Privacy = pseudonyms
 	srv.Bots = botRules
 	srv.Shares = shares
+	hub := &ruleHub{cfg: current.Load, rules: eng.Rules, secrets: secrets, nodes: hubNodes, log: log, cl: cl, version: version, wake: make(chan struct{}, 1)}
+	srv.RuleHub = hub
 	// The look of each host's own pages, for pages.from_site.
 	srv.SetSites(sitestyle.New(srv.SiteGet, stateFile(cfg, "site-looks.json"), log))
 	if dir := cfg.AgentSearchDir(); dir != "" {
@@ -776,6 +785,7 @@ func cmdRun(args []string) error {
 			logDashboardProof(log, dashAuth != nil, current.Load(), fresh)
 			logEdgePush(log, current.Load(), fresh)
 			current.Store(fresh)
+			hub.Look()
 			cl.SetRouting(api.RoutingHash(fresh))
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
 			srv.SetAnomalySignal(fresh.Anomalies.Signal)
@@ -849,7 +859,10 @@ func cmdRun(args []string) error {
 	}
 	go syncer.run(ctx)
 	sources := &sourceSyncer{cfg: current.Load, rules: eng.Rules, reload: admin.Reload, notify: srv.Notifier, log: log,
-		client: rulesource.Client(), cl: cl}
+		client: rulesource.Client(), cl: cl, secrets: secrets.Values}
+	admin.RuleHub = hub
+	hub.hold.Store(cl != nil)
+	go hub.run(ctx)
 	admin.RuleSources = sources
 	go sources.run(ctx)
 	if list := cfg.RuleSources.Sources; len(list) > 0 {
@@ -932,6 +945,7 @@ func cmdRun(args []string) error {
 	if cl != nil {
 		mirror := &sigmaMirror{set: cl.Set("sigma:custom")}
 		policies := &sigmaMirror{set: cl.Set("policy:custom")}
+		var unmirrored *engine.RuleSet // hub.mirrored
 		brought := &sigmaMirror{set: cl.Set(sourceSetName).Within(sourceTimeout), ext: rulesource.StateFile("", "")}
 		follower := &sigmaFollower{set: cl.Set(sigmaSetName).Within(sigmaSetTimeout)}
 		more = func(report func(string, error)) bool {
@@ -948,6 +962,9 @@ func cmdRun(args []string) error {
 			report("uploaded sigma rules not mirrored", err)
 			changed, err := policies.sync(current.Load().CustomPolicies())
 			report("added rules not mirrored", err)
+			if err == nil {
+				unmirrored = hub.mirrored(changed, unmirrored)
+			}
 			reload = reload || changed
 			if cfg := current.Load(); len(cfg.RuleSources.Sources) > 0 {
 				changed, err = brought.sync(cfg.RuleSourcesDir())
@@ -1044,6 +1061,9 @@ func cmdRun(args []string) error {
 			}
 			if err := secrets.Refresh(); err != nil {
 				log.Warn("dashboard secrets not reloaded", "err", err)
+			}
+			if err := hubNodes.Refresh(); err != nil {
+				log.Warn("the hub's nodes not reloaded", "err", err)
 			}
 			if err := offenders.Refresh(); err != nil {
 				log.Warn("repeat offenders not reloaded", "err", err)

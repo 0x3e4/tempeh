@@ -553,7 +553,18 @@
     <div class="region" id="source-changes"></div>
     <details class="room-form" id="source-box" hidden>
       <summary>subscribe to another source</summary>
-      <p class="meta block__lede">Another tempeh, a team or a community publishes one signed file. Its key comes from the publisher: rules signed with any other are refused.</p>
+      <p class="meta block__lede">Another tempeh of yours that shares its rules gives a connection code, with everything in it.</p>
+      <form class="route-form" id="join-form" novalidate>
+        <div class="field-row">
+          <span class="field field--grow">
+            <label for="join-code" class="field__label">connection code</label>
+            <input id="join-code" class="input" type="text" translate="no" autocomplete="off" spellcheck="false" placeholder="tempeh-join-1.">
+          </span>
+          <label class="check"><input id="join-full" type="checkbox"> <span>its rules run as published, at once</span></label>
+          <button type="submit" class="btn">connect</button>
+        </div>
+      </form>
+      <p class="meta block__lede">Anyone else, a team or a community, publishes one signed file. Its key comes from the publisher: rules signed with any other are refused.</p>
       <form class="route-form" id="source-form" novalidate>
         <div class="field-row">
           <span class="field">
@@ -690,6 +701,36 @@
       </form>
       <div class="region" id="test-result"></div>
     </div>
+  </section>
+
+  <section class="block" data-pg="rules" id="hub-block" aria-labelledby="h-hub" hidden>
+    <div class="head">
+      <h2 id="h-hub">Rules you share</h2>
+      <p class="meta" id="hub-meta"></p>
+    </div>
+    <p class="meta block__lede">Your other tempehs can take the rules of this one: your own policy files and the rules added here. Each connects with a code of its own, and what you change here reaches them within minutes.</p>
+    <p class="meta" id="hub-note" hidden></p>
+    <div class="region" id="hub"></div>
+    <form class="route-form" id="hub-node-form" novalidate hidden>
+      <div class="field-row">
+        <span class="field">
+          <label for="hub-node" class="field__label">another tempeh</label>
+          <input id="hub-node" class="input input--short" type="text" translate="no" autocomplete="off" spellcheck="false" maxlength="63" placeholder="office">
+        </span>
+        <button type="submit" class="btn">make a connection code</button>
+      </div>
+    </form>
+    <div class="region" id="hub-code" hidden></div>
+    <form class="route-form" id="hub-form" novalidate hidden>
+      <div class="field-row">
+        <span class="field field--grow">
+          <label for="hub-host" class="field__label">they reach this one at</label>
+          <input id="hub-host" class="input" type="text" translate="no" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="260" placeholder="rules.example.com">
+        </span>
+        <button type="submit" class="btn" id="hub-save">turn on</button>
+      </div>
+      <p class="meta">A name of this tempeh with a certificate. Only one path on it is used, so it may be the name of a site.</p>
+    </form>
   </section>
 
   <div class="settings" data-pg="settings">

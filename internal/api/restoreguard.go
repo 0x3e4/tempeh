@@ -79,6 +79,10 @@ func refusedBy(k string, now, then map[string]any, from string, paths func(at st
 				}
 			}
 		}
+	case "rule_sources":
+		if name := movedToken(valueAt(now, []string{k}), valueAt(then, []string{k})); name != "" {
+			return fmt.Sprintf("rule_sources: %s sends the token in %s's token_file to an address this file does not send it to: only tempeh.yaml does that, by hand", from, name)
+		}
 	case "openapi":
 		if u := newSpecURL(valueAt(now, []string{k}), valueAt(then, []string{k})); u != "" {
 			return fmt.Sprintf("openapi: %s fetches a document from %s, which this file does not name: a URL elsewhere is set only in tempeh.yaml, by hand", from, redactURL(u))
@@ -194,6 +198,34 @@ func machinePaths(at string, v any, out map[string]any) {
 			machinePaths(at+"["+strconv.Itoa(i)+"]", e, out)
 		}
 	}
+}
+
+// movedToken is a source (rule_sources) of then whose token_file now does
+// not name for the same URL, "" for none: its token would be sent to
+// whoever the snapshot names.
+func movedToken(now, then any) string {
+	sources := func(section any) [][3]string {
+		m, _ := section.(map[string]any)
+		list, _ := m["sources"].([]any)
+		var out [][3]string
+		for _, s := range list {
+			sm, _ := s.(map[string]any)
+			if f, ok := sm["token_file"]; ok && f != nil && f != "" {
+				out = append(out, [3]string{fmt.Sprint(sm["name"]), fmt.Sprint(f), fmt.Sprint(sm["url"])})
+			}
+		}
+		return out
+	}
+	have := map[[2]string]bool{}
+	for _, s := range sources(now) {
+		have[[2]string{s[1], s[2]}] = true
+	}
+	for _, s := range sources(then) {
+		if !have[[2]string{s[1], s[2]}] {
+			return s[0]
+		}
+	}
+	return ""
 }
 
 // newSpecURL is a URL an API's document is fetched from in the snapshot's
