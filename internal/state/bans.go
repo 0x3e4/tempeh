@@ -260,6 +260,40 @@ func (b *Bans) FlushHits() error {
 	return b.update(func(map[string]*Ban) bool { return false })
 }
 
+// Who made a ban is told by how its reason starts (Ban.Source); the admin
+// API lets nobody else's start so. See OffenderReason too.
+const (
+	// MCPReason starts the reason of what an MCP client did.
+	MCPReason = "MCP: "
+	// CanaryReason starts the reason of a ban for following the notice
+	// written to AI agents on an answer tempeh refused (agent_canary).
+	CanaryReason = "agent canary: "
+)
+
+// The sources of bans, as Ban.Source names them.
+const (
+	FromPerson   = "manual"   // someone's, on the dashboard, with ctl or the admin API; an MCP client's proposal they confirmed too
+	FromMCP      = "mcp"      // an MCP client's own
+	FromOffender = "offender" // tempeh's, for a client's reputation (state.offender_bans)
+	FromCanary   = "canary"   // tempeh's, for following the agent canary
+)
+
+// BanSources are the sources of bans, those a person decided on first.
+var BanSources = []string{FromPerson, FromMCP, FromOffender, FromCanary}
+
+// Source is who made the ban: one of BanSources.
+func (ban *Ban) Source() string {
+	switch {
+	case strings.HasPrefix(ban.Reason, MCPReason):
+		return FromMCP
+	case strings.HasPrefix(ban.Reason, OffenderReason):
+		return FromOffender
+	case strings.HasPrefix(ban.Reason, CanaryReason):
+		return FromCanary
+	}
+	return FromPerson
+}
+
 // Prefix returns the address range of an ip or cidr ban.
 func (ban *Ban) Prefix() (netip.Prefix, bool) {
 	switch ban.Kind {
@@ -488,9 +522,27 @@ func (b *Bans) List() []Ban {
 		_ = b.refreshShared(true) // the other workers' hits
 	}
 	now := b.now()
+	out, expired := b.active(now)
+	if expired {
+		_ = b.update(func(m map[string]*Ban) bool { return pruneExpired(m, now) })
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
+	return out
+}
+
+// Active returns the bans in effect as this worker knows them, in no
+// order: without asking the store, and so with its hits as last read. For
+// what looks at them often (edge_push).
+func (b *Bans) Active() []Ban {
+	out, _ := b.active(b.now())
+	return out
+}
+
+// active copies the bans in effect at now, and says whether any have
+// expired.
+func (b *Bans) active(now time.Time) (out []Ban, expired bool) {
 	b.mu.RLock()
-	var out []Ban
-	expired := false
+	defer b.mu.RUnlock()
 	for _, ban := range b.byID {
 		if ban.expired(now) {
 			expired = true
@@ -499,12 +551,7 @@ func (b *Bans) List() []Ban {
 		out = append(out, Ban{ID: ban.ID, Kind: ban.Kind, Value: ban.Value, Reason: ban.Reason, Country: ban.Country,
 			Created: ban.Created, Expires: ban.Expires, Hits: ban.Hits + ban.hits.Load()})
 	}
-	b.mu.RUnlock()
-	if expired {
-		_ = b.update(func(m map[string]*Ban) bool { return pruneExpired(m, now) })
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
-	return out
+	return out, expired
 }
 
 // WriteFileAtomic writes data to a temporary file next to path and renames

@@ -953,6 +953,22 @@ reports:
     comment: ""              # plain text after the rule's title, such as a contact
     rules: {}                # e.g. {tag:attack.t1190: [hacking], my-*: [web_app_attack], sensitive-files: []}
 
+# Bans of addresses for a list at the CDN in front, so that it refuses them
+# at its edge (docs/blocking-at-the-cdn.md). So far tempeh only reads the
+# list and shows what it would hold: tempeh ctl edge-push. Set only here,
+# taken up on reload.
+# edge_push:
+#   mode: dry_run              # off (the default) or dry_run
+#   cloudflare:
+#     account_id: ""           # 32 characters, 0-9 and a-f
+#     list_id: ""              # of a list of IP addresses for tempeh alone, empty at first
+#     token_file: /run/secrets/cloudflare-lists   # an API token that may only read the account's lists
+#   sources: [manual, mcp, offender, canary]      # whose bans: a person's, an MCP client's, tempeh's own
+#   min_ttl: 10m               # shorter bans stay in tempeh
+#   max_entries: 5000          # Cloudflare's Free plan takes 10000 in all
+#   never: []                  # addresses and ranges never handed on, such as your office's
+#   resync: 15m                # how often the list is read
+
 stats:
   retention: 24h             # per-minute aggregates for /v1/stats
   # A file per day, for window=all and the total of what was saved. Default:

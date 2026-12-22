@@ -2687,6 +2687,7 @@ self.tempehText = {
   "lookup": "查询",
   "AbuseIPDB reports": "AbuseIPDB 报告",
   "alerts": "告警",
+  "bans at the CDN": "CDN 上的封禁",
   "Connections worker {worker} makes": "工作进程 {worker} 建立的连接",
   "Connections tempeh makes": "tempeh 建立的连接",
   "latest": "最近",

@@ -189,7 +189,7 @@ Some sections only the file sets, whole: `dashboard` (who signs in, and
 as what), `trusted_proxies`, `proxy_proof`, `proxy_lists` and
 `ja4_header` (who names the client and its fingerprint, and where its
 CDN lists are kept), `origin_lock` (which hosts are reached only through
-the CDN), and `upstream_health`, `upstream_sni_from_host` and `upstream_tls_verify`
+the CDN), `edge_push` (which list at the CDN is tempeh's), and `upstream_health`, `upstream_sni_from_host` and `upstream_tls_verify`
 (how the default upstream is reached). The dashboard and the API change
 none of them, and a restore of one that differs is refused.
 

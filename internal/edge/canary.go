@@ -30,7 +30,7 @@ const (
 	canaryValid  = 24 * time.Hour
 	// canaryBanReason starts every canary ban's reason: their bound counts
 	// them by it.
-	canaryBanReason = "agent canary: "
+	canaryBanReason = state.CanaryReason
 )
 
 // ReasonCanary is the reason of a request for the agent canary's URL.

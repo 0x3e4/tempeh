@@ -1,0 +1,193 @@
+// Package edgepush hands tempeh's bans on to a CDN, so it refuses the banned
+// clients at its edge, before they reach tempeh's line (edge_push). Plan
+// says which bans that takes in and which are held back, and why; Cloudflare
+// reads the list at the CDN; Pusher keeps an eye on both.
+//
+// What reaches the CDN refuses people tempeh never sees, so tempeh cannot
+// let them back in by itself: everything here errs on the side of leaving
+// a ban out. Held back, it still holds in tempeh.
+package edgepush
+
+import (
+	"cmp"
+	"maps"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/netguard"
+	"github.com/0x3e4/tempeh/internal/state"
+)
+
+// The widest network handed on, as an MCP client's proposal may ban and
+// the kernel blocklist takes.
+const widestV4, widestV6 = 16, 32
+
+// Rules say which bans are handed on.
+type Rules struct {
+	Sources    []string       // whose bans (state.BanSources)
+	MinTTL     time.Duration  // bans made for less stay here
+	MaxEntries int            // at most so many
+	Protected  []netip.Prefix // a ban that touches one of these stays here
+	SignedIn   []netip.Prefix // where people signed in to the dashboard come from
+}
+
+// Entry is a ban as the CDN's list is to hold it.
+type Entry struct {
+	Prefix netip.Prefix `json:"prefix"`
+	Ban    string       `json:"ban"` // its id
+	Source string       `json:"source"`
+	Until  time.Time    `json:"until,omitzero"` // zero: for good
+
+	rank int // the best rank of the bans of these addresses
+}
+
+// Held is a ban held back, and why (one of Whys).
+type Held struct {
+	Ban   string `json:"ban"`
+	Kind  string `json:"kind"`
+	Value string `json:"value"`
+	Why   string `json:"why"`
+}
+
+// Why a ban is held back.
+const (
+	WhyNoAddress = "no_address" // a fingerprint's or a swarm's: a CDN's list holds addresses
+	WhySource    = "source"     // edge_push.sources leaves out who made it
+	WhyShort     = "short"      // made for less than edge_push.min_ttl
+	WhyWide      = "wide"       // wider than an IPv4 /16 or an IPv6 /32
+	WhyNotPublic = "not_public" // not on the internet in every address
+	WhyProtected = "protected"  // touches what must never be refused (Rules.Protected)
+	WhySignedIn  = "signed_in"  // someone signed in to the dashboard from there
+	WhyCovered   = "covered"    // another ban, which comes first, holds the same addresses for as long
+	WhyFull      = "full"       // beyond edge_push.max_entries
+)
+
+// Whys are the reasons above, for what counts by them.
+var Whys = []string{WhyNoAddress, WhySource, WhyShort, WhyWide, WhyNotPublic, WhyProtected, WhySignedIn, WhyCovered, WhyFull}
+
+// Plan is what the CDN's list is to hold of the bans in effect, those that
+// count first when there is no room for all first, and what is held back.
+func Plan(bans []state.Ban, r Rules) ([]Entry, []Held) {
+	protected, signedIn := newRanges(r.Protected), newRanges(r.SignedIn)
+	held := []Held{}
+	hold := func(ban *state.Ban, why string) {
+		held = append(held, Held{Ban: ban.ID, Kind: ban.Kind, Value: ban.Value, Why: why})
+	}
+	taken := make(map[string]*state.Ban, len(bans)) // by id
+	drop := func(e Entry, why string) { hold(taken[e.Ban], why) }
+
+	one := make(map[netip.Prefix]Entry, len(bans)) // a list holds an address once
+	for i := range bans {
+		ban := &bans[i]
+		p, ok := ban.Prefix()
+		source := ban.Source()
+		switch {
+		case !ok:
+			hold(ban, WhyNoAddress)
+		case !slices.Contains(r.Sources, source):
+			hold(ban, WhySource)
+		// By how long it was made for, not what is left of it: a ban on the
+		// list stays there until it ends.
+		case !ban.Expires.IsZero() && ban.Expires.Sub(ban.Created) < r.MinTTL:
+			hold(ban, WhyShort)
+		case p.Bits() < widest(p):
+			hold(ban, WhyWide)
+		case netguard.PublicPrefix(p) != "":
+			hold(ban, WhyNotPublic)
+		case protected.overlap(p):
+			hold(ban, WhyProtected)
+		case signedIn.overlap(p):
+			hold(ban, WhySignedIn)
+		default:
+			taken[ban.ID] = ban
+			e := Entry{Prefix: p, Ban: ban.ID, Source: source, Until: ban.Expires, rank: rank(source)}
+			if was, twice := one[p]; twice {
+				// The one that lasts longest stands for all of them, in the
+				// best place of any.
+				best := min(was.rank, e.rank)
+				if cmp.Or(later(e.Until, was.Until), cmp.Compare(rank(was.Source), rank(e.Source)), cmp.Compare(was.Ban, e.Ban)) < 0 {
+					was, e = e, was
+				}
+				drop(was, WhyCovered)
+				e.rank = best
+			}
+			one[p] = e
+		}
+	}
+
+	entries := []Entry{}
+	for _, e := range slices.SortedFunc(maps.Values(one), first) {
+		switch {
+		case covered(e, one):
+			drop(e, WhyCovered)
+		case len(entries) >= r.MaxEntries:
+			drop(e, WhyFull)
+		default:
+			entries = append(entries, e)
+		}
+	}
+	slices.SortFunc(held, func(a, b Held) int { return cmp.Or(cmp.Compare(a.Why, b.Why), cmp.Compare(a.Ban, b.Ban)) })
+	return entries, held
+}
+
+// first orders the entries by which counts first when there is no room for
+// all: those a person decided on, then those that last longer, then the
+// wider.
+func first(a, b Entry) int {
+	return cmp.Or(
+		cmp.Compare(a.rank, b.rank),
+		later(b.Until, a.Until),
+		cmp.Compare(a.Prefix.Bits(), b.Prefix.Bits()),
+		a.Prefix.Addr().Compare(b.Prefix.Addr()))
+}
+
+// rank is a source's place: a person's bans, an MCP client's, tempeh's own.
+func rank(source string) int {
+	switch source {
+	case state.FromPerson:
+		return 0
+	case state.FromMCP:
+		return 1
+	}
+	return 2
+}
+
+// later compares two ends, the zero time being never: 1 when a is the
+// later one.
+func later(a, b time.Time) int {
+	switch {
+	case a.IsZero() && b.IsZero():
+		return 0
+	case a.IsZero():
+		return 1
+	case b.IsZero():
+		return -1
+	}
+	return a.Compare(b)
+}
+
+// covered reports whether a wider entry of all holds the addresses of e, for
+// as long and counting first: then e says nothing more, and takes a place.
+// The wider one comes before e when there is no room for all, so it is
+// never left out while e would have had a place.
+func covered(e Entry, all map[netip.Prefix]Entry) bool {
+	for bits := e.Prefix.Bits() - 1; bits >= widest(e.Prefix); bits-- {
+		p, err := e.Prefix.Addr().Prefix(bits)
+		if err != nil {
+			return false
+		}
+		if w, ok := all[p]; ok && first(w, e) < 0 && later(w.Until, e.Until) >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// widest is the fewest bits a network of p's family may have.
+func widest(p netip.Prefix) int {
+	if p.Addr().Is4() {
+		return widestV4
+	}
+	return widestV6
+}

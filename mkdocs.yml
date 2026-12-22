@@ -84,6 +84,7 @@ nav:
       - post-quantum.md
       - network-errors.md
       - kernel-blocking.md
+      - blocking-at-the-cdn.md
   - Detection:
       - how-a-decision-is-made.md
       - policies-cel.md

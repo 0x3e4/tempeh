@@ -817,7 +817,7 @@ func banTool(a *API, c *toolCall) (any, error) {
 
 // mcpReason marks what an MCP client did, so that only that may be undone
 // through one.
-const mcpReason = "MCP: "
+const mcpReason = state.MCPReason
 
 // unbanTool lifts a ban an MCP client made or tempeh made itself (a repeat
 // offender's): never one a person made, which a request's text could

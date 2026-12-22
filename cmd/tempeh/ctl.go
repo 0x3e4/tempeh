@@ -66,6 +66,9 @@ Commands:
   rule-sources diff|take|keep <rule-id>
                                   a change that waits: show it, take it, or keep
                                   the rule as it is
+  edge-push                       the bans a list at the CDN would hold (edge_push),
+                                  those held back and why, and how the list is
+  edge-push sync                  look at the CDN's list now
   bypass all|<host> -for 1h [-reason text]
                                   stop enforcing for a while, at most 24h
   bypass off all|<host>           enforce again
@@ -292,6 +295,8 @@ func cmdCtl(args []string) error {
 		return c.ruleMode(rest)
 	case "sigma":
 		return c.sigma(rest)
+	case "edge-push":
+		return c.edgePush(rest)
 	case "rule-sources":
 		return c.ruleSources(rest)
 	case "stats":
@@ -484,6 +489,9 @@ func (c *ctl) status() error {
 				line += "; last download not taken: " + clean(l.Failed)
 			}
 			fmt.Println(line)
+		}
+		if e := st.EdgePush; e != nil {
+			fmt.Println(edgePushLine(e))
 		}
 		if b := st.BotLists; b != nil {
 			line := fmt.Sprintf("bot address lists: %d of %d loaded", b.Loaded, b.Sources)

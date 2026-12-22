@@ -805,6 +805,10 @@ type Config struct {
 	// (see Reports).
 	Reports Reports `yaml:"reports"`
 
+	// EdgePush hands the bans of addresses on to the CDN in front (see
+	// EdgePush). A reload takes it up.
+	EdgePush EdgePush `yaml:"edge_push"`
+
 	// Anomalies are what tempeh learned of each host's traffic (internal/learn).
 	// Signal lets rules read it as anomaly.host, anomaly.route,
 	// anomaly.metrics and anomaly.new; off, they read it empty. A reload
@@ -1096,6 +1100,7 @@ func Default() *Config {
 	c.Audit.MaxSizeMB = 50
 	c.WriteConfig = "auto"
 	c.RuleSources.Every = 6 * time.Hour
+	c.EdgePush = defaultEdgePush()
 	c.Backup.Daily, c.Backup.Keep = true, 14
 	c.AgentCanary.Enabled, c.AgentCanary.Ban = true, time.Hour
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
@@ -1447,6 +1452,9 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	if err := c.checkRuleSources(); err != nil {
+		return nil, err
+	}
+	if err := c.EdgePush.check(); err != nil {
 		return nil, err
 	}
 	names := map[string]bool{}

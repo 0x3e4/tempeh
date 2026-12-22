@@ -154,6 +154,7 @@ func (a *API) DashboardHandler() http.Handler {
 			http.Error(w, "no role in dashboard.roles names you or one of your groups", http.StatusForbidden)
 			return
 		}
+		a.noteSignedIn(r)
 		if docs {
 			a.serveDocs(w, r)
 			return

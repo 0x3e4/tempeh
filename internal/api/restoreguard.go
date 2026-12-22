@@ -31,12 +31,13 @@ import (
 // peers (origin_lock), how the default upstream is checked and verified,
 // the issuers whose tokens clear a challenge, where the crawlers' ranges
 // are fetched from and kept, the labyrinth's text, the error pages' logo,
-// and where the Sigma rules are synced from.
+// where the Sigma rules are synced from, and which CDN list refuses
+// clients before they reach tempeh (edge_push).
 var fileOnlyPaths = [][]string{
 	{"dashboard"}, {"trusted_proxies"}, {"proxy_proof"}, {"proxy_lists"}, {"ja4_header"}, {"origin_lock"},
 	{"upstream_health"}, {"upstream_sni_from_host"}, {"upstream_tls_verify"},
 	{"challenge", "private_tokens"}, {"bots", "ranges"}, {"labyrinth", "corpus"},
-	{"pages", "logo"}, {"sigma", "sync"}, {"features"},
+	{"pages", "logo"}, {"sigma", "sync"}, {"features"}, {"edge_push"},
 }
 
 // machinePathKey reports a key that names a file or a directory of this

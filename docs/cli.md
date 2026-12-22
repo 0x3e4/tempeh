@@ -13,6 +13,7 @@ tempeh version
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default | except <id> -when CEL [-note] [-test|-rm]
                  reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip IP|CIDR] [-api NAME [-op OP|unknown]] [-backend NAME|-] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text] [-older]
                  rule-sources [add tempeh | add <name> -url URL -key KEY [-packs a,b] [-trust full] | rm|sync <name> | diff|take|keep <rule-id>]
+                 edge-push [sync]
                  why <request-id> | client <ip> | forgive <ip> | allow <ip> | swarms [-host] | attacks [-host] [-kind] [-all] [<id>] | openapi [<api> [-draft]] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>
                  audit [-since 24h] [-kind change|sign-in|refused|automatic|view] [-actor] [-action] [-q text]
                  backup ls | create [name] | show <id> | restore <id> [-at A] [-passphrase-file F] <section>...|all | export <id> [-o file] [-secrets] | import <file> | rm <id>

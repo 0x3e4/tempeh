@@ -2700,6 +2700,7 @@ self.tempehText = {
   "lookup": "lookup",
   "AbuseIPDB reports": "Signalements AbuseIPDB",
   "alerts": "alertes",
+  "bans at the CDN": "bannissements chez le CDN",
   "Connections worker {worker} makes": "Connexions qu’établit le worker {worker}",
   "Connections tempeh makes": "Connexions qu’établit tempeh",
   "latest": "dernière",

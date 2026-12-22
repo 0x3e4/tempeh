@@ -51,6 +51,7 @@ var reloaded = map[string]bool{
 	"rule_sources":             true,  // BuildRules; the syncer reads the current config
 	"write_config":             true,  // the API reads the current config
 	"rule_modes":               true,  // BuildRules
+	"edge_push":                true,  // the pusher reads the current config
 	"rule_exceptions":          true,  // BuildRules
 	"agent_canary":             true,  // SetLimits
 	"bots.categories":          true,  // SetLimits

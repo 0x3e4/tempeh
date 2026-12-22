@@ -27,6 +27,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/edge"
+	"github.com/0x3e4/tempeh/internal/edgepush"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/explain"
@@ -110,6 +111,10 @@ type API struct {
 	SigmaSync SigmaSyncer
 	// RuleSources takes the rules of rule_sources (optional).
 	RuleSources RuleSourcer
+	// EdgePush hands the bans on to a CDN (edge_push); nil is off.
+	EdgePush *edgepush.Pusher
+	// SignedIn is where the dashboard is used from, for EdgePush (optional).
+	SignedIn *state.SignedIn
 	// SigmaStore passes uploaded Sigma rules on to workers on other hosts
 	// (cluster.redis; optional): rule id, YAML.
 	SigmaStore state.Store
@@ -250,6 +255,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/pagescripts/known", op(a.knownOrigin))
 	mux.HandleFunc("POST /v1/pagescripts/forget", op(a.forgetOrigins))
 	mux.HandleFunc("GET /v1/tls/names", read(a.tlsNames))
+	mux.HandleFunc("GET /v1/edge-push", read(a.getEdgePush))
+	mux.HandleFunc("POST /v1/edge-push/sync", op(a.syncEdgePush))
 	mux.HandleFunc("POST /v1/bans", op(a.addBan))
 	mux.HandleFunc("DELETE /v1/bans/{id}", op(a.removeBan))
 	mux.HandleFunc("GET /v1/events", read(a.listEvents))
@@ -467,6 +474,9 @@ type Status struct {
 	TLSLinks []tlslink.Link `json:"tls_links,omitempty"`
 	// Cluster is how the workers share their state, with cluster.node.
 	Cluster *ClusterStatus `json:"cluster,omitempty"`
+	// EdgePush is how the bans handed on to a CDN stand (edge_push), while
+	// it is on: GET /v1/edge-push names each.
+	EdgePush *edgepush.Report `json:"edge_push,omitempty"`
 	// Lookups are the services' lookups turned on in tempeh.yaml: how
 	// each stands, and the fields the search takes of it.
 	Lookups []LookupState `json:"lookups,omitempty"`
@@ -566,6 +576,9 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	st.Upstreams = a.Edge.UpstreamTargets()
 	st.TLSLinks = tlslink.Default.List()
 	st.Lookups = a.lookupStates()
+	if rep := a.EdgePush.Report(false); rep.Mode != edgepush.ModeOff {
+		st.EdgePush = &rep
+	}
 	if p := a.Edge.Privacy; p != nil {
 		st.Privacy = "pseudonymized, key of " + p.Day()
 	}
@@ -599,6 +612,7 @@ func (a *API) testLogs(w http.ResponseWriter, r *http.Request) {
 func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	a.Edge.WriteMetrics(w)
+	a.EdgePush.WriteMetrics(w)
 	if a.LogShipper != nil {
 		a.LogShipper.WriteMetrics(w)
 	}
@@ -716,8 +730,8 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 	}
 	// Who made a ban is told by its reason: an MCP client's, which one may
 	// lift (tempeh_unban), and tempeh's own for a client's reputation, which
-	// one may lift too and which counts towards state.offender_bans.max_active.
-	// Nobody else's starts so.
+	// one may lift too and which counts towards state.offender_bans.max_active,
+	// or for following the agent canary. Nobody else's starts so.
 	_, fromMCP := r.Context().Value(mcpGrantKey{}).(state.MCPGrant)
 	switch {
 	case !fromMCP && strings.HasPrefix(req.Reason, mcpReason):
@@ -725,6 +739,9 @@ func (a *API) addBan(w http.ResponseWriter, r *http.Request) {
 		return
 	case strings.HasPrefix(req.Reason, state.OffenderReason):
 		writeErr(w, http.StatusBadRequest, "reason: "+strings.TrimSpace(state.OffenderReason)+" at its start marks what tempeh banned for a client's reputation")
+		return
+	case strings.HasPrefix(req.Reason, state.CanaryReason):
+		writeErr(w, http.StatusBadRequest, "reason: "+strings.TrimSpace(state.CanaryReason)+" at its start marks what tempeh banned for following the agent canary")
 		return
 	}
 	if req.Kind == "swarm" && a.Edge.Swarms == nil {

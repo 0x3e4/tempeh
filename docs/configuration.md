@@ -12,7 +12,7 @@ A reload takes up:
 | Rules | `policies`, `policies_dir`, `rule_sources`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
 | Where requests go | `features`, `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel`, `network`, `page_scripts`, `waiting_room`, `cache` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi`, `markdown`, `agent_search` (but not `dir`) |
-| Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
+| Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `edge_push`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
 | The dashboard | `dashboard` (roles, hosts, actions, headers; but not `listen`, `auth`, `oidc` and `mcp.listen`, except `oidc.ask_name`), `write_config`, `backup.daily` |
 
 Everything else is read once at the start and needs a restart, such as
@@ -47,6 +47,7 @@ the restart.
 | **`integrations`** | `dir`: definition files of services (their keys, the hosts those go to, their lists), besides the built-in ones (see [Integrations](sigma-rules.md#integrations)) |
 | **`lookups`** | the services' lookups for rules (`client.lookups`), per service id (`greynoise`, `abuseipdb`, ...): `enabled`, `daily_limit`, `min_score`, `cache`; all off by default; set on the dashboard too (see [Lookups](sigma-rules.md#lookups)) |
 | **`reports`** | `abuseipdb`: reports of enforced blocks for an attack (`enabled`, `dry_run`, `daily_limit`, `cooldown`, `comment`, `rules`); off, and a dry run, by default; set on the dashboard too (see [Reports to AbuseIPDB](sigma-rules.md#reports-to-abuseipdb)) |
+| **`edge_push`** | bans of addresses for a list at the CDN (Cloudflare): `mode` (`off`, `dry_run`), `cloudflare` (`account_id`, `list_id`, `token_file`), `sources`, `min_ttl`, `max_entries`, `never`, `resync`; off by default, and only read so far (see [Blocking at the CDN](blocking-at-the-cdn.md#blocking-at-the-cdn)) |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
 | **`rule_sources`** | rules taken from others by themselves: tempeh's own by `preset`, or a signed file of someone else's; off without a source; set on the dashboard too (see [Subscribing to rules](subscribing-to-rules.md#subscribing-to-rules)) |

@@ -34,6 +34,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edge"
+	"github.com/0x3e4/tempeh/internal/edgepush"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/feed"
@@ -251,6 +252,12 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Where people use the dashboard from, written down while edge_push is
+	// on: a ban of those is not handed on.
+	signedInFrom, err := state.NewSignedIn(stateFile(cfg, "signed-in.json"))
+	if err != nil {
+		return err
+	}
 	// privacy.addresses: pseudonymize: the key lives next to the bans, or in
 	// Redis with several hosts, or in memory only.
 	var pseudonyms *privacy.Pseudonyms
@@ -307,6 +314,7 @@ func cmdRun(args []string) error {
 		secrets.Pend()
 		offenders.Pend()
 		proofsSeen.Pend()
+		signedInFrom.Pend()
 		if shares != nil {
 			shares.Pend()
 		}
@@ -329,6 +337,7 @@ func cmdRun(args []string) error {
 			func() error { return secrets.Share(cl.Set("secrets")) },
 			func() error { return offenders.Share(cl.Set("offenders")) },
 			func() error { return proofsSeen.Share(cl.Set("proofs_seen")) },
+			func() error { return signedInFrom.Share(cl.Set("signed_in")) },
 		}
 		if shares != nil {
 			pending = append(pending, func() error { return shares.Share(cl.Set("shares")) })
@@ -765,6 +774,7 @@ func cmdRun(args []string) error {
 			srv.SetLimits(fresh)
 			srv.Feeds.Update(fresh.Feeds.Lists)
 			logDashboardProof(log, dashAuth != nil, current.Load(), fresh)
+			logEdgePush(log, current.Load(), fresh)
 			current.Store(fresh)
 			cl.SetRouting(api.RoutingHash(fresh))
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
@@ -845,6 +855,13 @@ func cmdRun(args []string) error {
 	if list := cfg.RuleSources.Sources; len(list) > 0 {
 		log.Info("rule sources", "sources", sourceNames(list), "every", cfg.RuleSources.Every.String(), "dir", cfg.RuleSourcesDir())
 	}
+	// The bans handed on to a CDN (edge_push): on or off with a reload.
+	pusher := &edgepush.Pusher{Options: func() *edgepush.Options { return edgeOptions(current.Load(), cfg) },
+		Protected: srv.CDN.Prefixes, SignedIn: signedInFrom.From, Bans: bans, Shared: newEdgeShared(cfg, cl),
+		Client: edgepush.NewClient(lookup.PublicOnly()), Node: cfg.Cluster.Node, Log: log}
+	admin.EdgePush, admin.SignedIn = pusher, signedInFrom
+	go pusher.Run(ctx)
+	logEdgePush(log, nil, cfg)
 	// The CDN lists a worker refreshes (proxy_lists): the last good ones
 	// count until the first download.
 	if err := srv.CDN.Load(); err != nil {
@@ -999,6 +1016,9 @@ func cmdRun(args []string) error {
 				if err := offenders.Prune(); err != nil && !errors.Is(err, state.ErrNotShared) {
 					log.Warn("forgotten repeat offenders not removed", "err", err)
 				}
+				if err := signedInFrom.Prune(); err != nil && !errors.Is(err, state.ErrNotShared) {
+					log.Warn("addresses the dashboard was used from not removed", "err", err)
+				}
 			}
 			if err := bypass.Refresh(); err != nil {
 				log.Warn("bypass not reloaded", "err", err)
@@ -1030,6 +1050,9 @@ func cmdRun(args []string) error {
 			}
 			if err := proofsSeen.Refresh(); err != nil {
 				log.Warn("proofs seen not reloaded", "err", err)
+			}
+			if err := signedInFrom.Refresh(); err != nil {
+				log.Warn("addresses the dashboard is used from not reloaded", "err", err)
 			}
 			if pseudonyms != nil {
 				if err := pseudonyms.Sync(); err != nil {

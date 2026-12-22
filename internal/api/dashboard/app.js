@@ -7828,6 +7828,7 @@
   const LINK_KINDS = {
     upstream: tr("upstream"), redis: "Redis", oidc: tr("sign-in (OIDC)"), logs: tr("log shipping"),
     history: tr("older decisions"), lookup: tr("lookup"), report: tr("AbuseIPDB reports"), alert: tr("alerts"),
+    edge_push: tr("bans at the CDN"),
   };
   function renderLinks(list, node) {
     $("links-head").hidden = $("links-note").hidden = !list.length;

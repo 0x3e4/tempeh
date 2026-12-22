@@ -24,14 +24,15 @@ import (
 
 // The kinds of link, as the status page names them.
 const (
-	Upstream = "upstream" // requests to the upstream addresses
-	Redis    = "redis"    // the state the workers share
-	OIDC     = "oidc"     // the dashboard's and MCP's sign-in
-	Logs     = "logs"     // logging.outputs
-	History  = "history"  // events.history: older decisions read back
-	Lookup   = "lookup"   // client addresses asked of a service
-	Report   = "report"   // attacks reported to AbuseIPDB
-	Alert    = "alert"    // alerts to Apprise
+	Upstream = "upstream"  // requests to the upstream addresses
+	Redis    = "redis"     // the state the workers share
+	OIDC     = "oidc"      // the dashboard's and MCP's sign-in
+	Logs     = "logs"      // logging.outputs
+	History  = "history"   // events.history: older decisions read back
+	Lookup   = "lookup"    // client addresses asked of a service
+	Report   = "report"    // attacks reported to AbuseIPDB
+	Alert    = "alert"     // alerts to Apprise
+	EdgePush = "edge_push" // the bans handed on to a CDN (edge_push)
 )
 
 // maxLinks bounds the links kept: tempeh.yaml names a few; a target

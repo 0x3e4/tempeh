@@ -66,6 +66,7 @@ is theirs together, and one worker takes each turn of the pace
 | **Upstream addresses drained or in maintenance** | in the `servers` hash: an address held on one worker is held on every one |
 | **Cache purges** | in the `cache_purges` hash for an hour: a purge asked of one worker empties every worker's [cache](caching.md#purging) on its next sync |
 | **Repeat offenders** | how many bans in a row each client had, in the `offenders` hash: a client one worker banned is banned longer by every worker next time |
+| **[Bans for the CDN](blocking-at-the-cdn.md#blocking-at-the-cdn)** | one worker at a time reads the CDN's list, and the others with the same token learn what it saw (`edge_push:look`). Where the dashboard was used from in the last day is in the `signed_in` hash, written by the workers with `edge_push` on. |
 | **Privacy key** | with `privacy.addresses: pseudonymize`, the day's key of the pseudonyms, in the `privacy` hash, so every worker gives a client the same one |
 | **Uploaded Sigma rules** | written to every worker's `sigma.custom_dir` |
 | **SigmaHQ sync** | one worker downloads the rules, checks them and publishes the set. The others write it to their `sigma.sync.dir` and reload. |
