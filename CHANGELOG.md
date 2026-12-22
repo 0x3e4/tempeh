@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-22
+
 ### Added
 
 - Subscribed rules (`rule_sources`): tempeh takes policy rules by itself, its own (`preset: tempeh`, from this repository) and those anyone publishes as one signed file, every 6 hours by default and for all workers at once. New rules start in shadow; a change to a rule you enforce waits, its new version in shadow beside the one in force, until you take it or keep yours. `trust: full` runs a source's rules as published. Off until a source is named: on the dashboard under *Rules*, with `tempeh ctl rule-sources`, or in tempeh.yaml. A file of the image you edited keeps winning. The alert `rule_source` (on by default) says what came. See docs/subscribing-to-rules.md.
@@ -3724,7 +3726,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.49.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.50.0...HEAD
+[0.50.0]: https://github.com/0x3e4/tempeh/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/0x3e4/tempeh/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/0x3e4/tempeh/compare/v0.47.1...v0.48.0
 [0.47.1]: https://github.com/0x3e4/tempeh/compare/v0.47.0...v0.47.1
