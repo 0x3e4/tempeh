@@ -48,6 +48,7 @@ func TestRestoreGivesNoMoreThanTheAPI(t *testing.T) {
 		"proxy_lists:",
 		"  cache: /etc/cron.d/tempeh",
 		"ja4_header: X-Client-Fingerprint",
+		"origin_lock: [shop.example.com]",
 		"",
 	}, "\n"))
 	var v BackupView
@@ -62,6 +63,7 @@ func TestRestoreGivesNoMoreThanTheAPI(t *testing.T) {
 		"challenge":      "challenge.private_tokens",
 		"proxy_lists":    "proxy_lists is set only in tempeh.yaml",
 		"ja4_header":     "ja4_header is set only in tempeh.yaml",
+		"origin_lock":    "origin_lock is set only in tempeh.yaml",
 	} {
 		s := section(v, key)
 		if !strings.Contains(s.Refused, want) {
@@ -79,6 +81,7 @@ func TestRestoreGivesNoMoreThanTheAPI(t *testing.T) {
 	fileLacks(t, path, "/etc/shadow")
 	fileLacks(t, path, "issuer.example.net")
 	fileLacks(t, path, "cron.d")
+	fileLacks(t, path, "origin_lock")
 }
 
 // What the file has itself, a restore may put back: an unguarded route to
@@ -158,6 +161,7 @@ func TestRestoreGuardEdges(t *testing.T) {
 		{"upstream_tls_verify", "upstream_tls_verify: \"off\"\n", "upstream_tls_verify"},
 		{"dashboard", "dashboard:\n  roles: {admin: [mallory]}\n", "dashboard"},
 		{"trusted_proxies", "trusted_proxies: [0.0.0.0/0]\n", "trusted_proxies"},
+		{"origin_lock", "origin_lock: [shop.example.com]\n", "origin_lock"},
 	} {
 		now, _ := decodeConfig([]byte(base))
 		then, err := decodeConfig([]byte(c.then))
@@ -167,6 +171,19 @@ func TestRestoreGuardEdges(t *testing.T) {
 		if why := restoreRefused(c.key, now, then, "the snapshot"); !strings.Contains(why, c.want) {
 			t.Errorf("%q: refused %q, want %q", c.then, why, c.want)
 		}
+	}
+	// The lock of the file taken off, or loosened to one host, by a snapshot
+	// from before it: refused as well; the same lock is no change.
+	locked, _ := decodeConfig([]byte("origin_lock: [\"*\"]\n"))
+	for _, then := range []string{base, "origin_lock: [shop.example.com]\n", "origin_lock: []\n"} {
+		in, _ := decodeConfig([]byte(then))
+		if why := restoreRefused("origin_lock", locked, in, "the snapshot"); !strings.Contains(why, "origin_lock is set only in tempeh.yaml") {
+			t.Errorf("the lock becomes %q: refused %q", then, why)
+		}
+	}
+	same, _ := decodeConfig([]byte("origin_lock:\n  - '*' # every host\n"))
+	if why := restoreRefused("origin_lock", locked, same, "the snapshot"); why != "" {
+		t.Errorf("the same lock, written otherwise: %q", why)
 	}
 	// A route of the snapshot's own name for a backend, guarded: put back.
 	then, _ := decodeConfig([]byte("routes:\n  1: {upstream: http://192.0.2.10, guarded: true}\n"))
@@ -254,7 +271,7 @@ func TestApplySharedJudgesDeepPaths(t *testing.T) {
 	os.WriteFile(list, []byte("192.0.2.66\n"), 0o640)
 	os.WriteFile(spec, []byte(`{"openapi":"3.0.3","info":{"title":"pay","version":"1"},"paths":{}}`), 0o640)
 	os.WriteFile(path, append(b, "dashboard:\n  listen: \":9100\"\n  roles: {admin: [ops]}\n"+
-		"trusted_proxies: [192.0.2.10]\n"+
+		"trusted_proxies: [192.0.2.10]\norigin_lock: [\"*\"]\n"+
 		"feeds:\n  dir: /var/lib/tempeh/feeds\n  lists:\n    - {name: a, url: \"https://lists.example.com/a.txt\"}\n    - {name: b, file: "+list+"}\n"+
 		"openapi:\n  apis:\n    - {name: shop, host: shop.example.com, base: /api, spec: auto}\n"+
 		"    - {name: pay, host: shop.example.com, base: /pay, file: "+spec+"}\n"...), 0o640)
@@ -269,6 +286,9 @@ func TestApplySharedJudgesDeepPaths(t *testing.T) {
 		{{Set: []string{"dashboard", "oidc", "client_secret_file"}, Value: "/etc/shadow"}},
 		{{Delete: []string{"dashboard", "roles"}}},
 		{{Append: []string{"trusted_proxies"}, Item: "0.0.0.0/0"}},
+		{{Delete: []string{"origin_lock"}}},
+		{{Set: []string{"origin_lock"}, Value: []any{"shop.example.com"}}},
+		{{Append: []string{"origin_lock"}, Item: "shop.example.com"}},
 		{{Set: []string{"feeds", "dir"}, Value: "/etc"}},
 		{{Set: []string{"openapi", "apis"}, Value: []any{map[string]any{"name": "shop", "host": "shop.example.com", "base": "/api", "spec": "https://spec.example.com/shop.json"}}}},
 		{{Append: []string{"openapi", "apis"}, Item: map[string]any{"name": "meta", "host": "shop.example.com", "base": "/meta", "spec": "http://169.254.169.254/latest"}, API: "meta"}},

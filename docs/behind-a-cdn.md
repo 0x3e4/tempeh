@@ -310,6 +310,7 @@ with everything behind the CDN, `origin_lock: ["*"]` is simplest.
 | held against the client | no: a range of the CDN's missing from `trusted_proxies` would ban the CDN itself |
 | a bypass | does not lift it |
 | a reload | takes it up; with `trusted_proxies` changed too, it waits for the restart |
+| set | only in tempeh.yaml, by hand; a [restore](backup-and-restore.md#putting-sections-back) does not change it |
 | without `trusted_proxies` | refused as the config loads |
 | some hosts locked, no `hosts` | refused as the config loads: lock `"*"` or list the hosts |
 | asked by a reverse proxy ([auth](auth-requests-nginx-traefik-caddy.md#auth-requests-nginx-traefik-caddy)) | judged by the hop before that proxy: the address it puts last in `X-Forwarded-For` |

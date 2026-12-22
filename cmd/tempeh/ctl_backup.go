@@ -159,18 +159,23 @@ func (c *ctl) restoreBackup(id string, args []string) error {
 	req := api.BackupRestore{Expect: map[string]string{}, At: *at}
 	all := len(sections) == 1 && sections[0] == "all"
 	for _, s := range v.Sections {
-		// all: not the sealed secrets, which are named on their own.
-		if all && s.Refused == "" && s.State != "same" && s.Key != "secrets" {
-			req.Sections = append(req.Sections, s.Key)
-		}
 		req.Expect[s.Key] = s.Version
 	}
-	if !all {
-		req.Sections = sections
-	}
-	if len(req.Sections) == 0 {
-		fmt.Println("nothing to restore: the setup now is what the snapshot holds")
-		return nil
+	req.Sections = sections
+	if all {
+		var refused []string
+		req.Sections, refused = sectionsForAll(v.Sections)
+		if len(refused) > 0 {
+			fmt.Fprintf(os.Stderr, "left as they are, though the snapshot has them otherwise: %s; tempeh ctl backup show %s says why\n", clean(strings.Join(refused, ", ")), id)
+		}
+		if len(req.Sections) == 0 {
+			if len(refused) > 0 {
+				fmt.Println("nothing restored")
+			} else {
+				fmt.Println("nothing to restore: the setup now is what the snapshot holds")
+			}
+			return nil
+		}
 	}
 	for _, s := range req.Sections {
 		if s == "secrets" {
@@ -196,6 +201,22 @@ func (c *ctl) restoreBackup(id string, args []string) error {
 		}
 	})
 	return nil
+}
+
+// sectionsForAll are the sections "all" puts back, every one that differs,
+// and those that differ but may not be put back. The sealed secrets are in
+// neither: they are named on their own.
+func sectionsForAll(sections []api.BackupSection) (take, refused []string) {
+	for _, s := range sections {
+		switch {
+		case s.State == "same" || s.Key == "secrets":
+		case s.Refused != "":
+			refused = append(refused, s.Key)
+		default:
+			take = append(take, s.Key)
+		}
+	}
+	return take, refused
 }
 
 // passphrase is the one from file (its first line), or else from

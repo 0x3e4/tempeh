@@ -122,6 +122,8 @@ tempeh ctl backup restore <id> hosts routes     # those sections
 tempeh ctl backup restore <id> all              # every section that differs
 ```
 
+`all` leaves out what may not be put back, and names it.
+
 A restore checks everything before it writes anything:
 
 - **tempeh.yaml** with the sections put back is loaded as tempeh would load
@@ -186,8 +188,8 @@ or what the file already has. So `show` also refuses:
 Some sections only the file sets, whole: `dashboard` (who signs in, and
 as what), `trusted_proxies`, `proxy_proof`, `proxy_lists` and
 `ja4_header` (who names the client and its fingerprint, and where its
-CDN lists are kept),
-and `upstream_health`, `upstream_sni_from_host` and `upstream_tls_verify`
+CDN lists are kept), `origin_lock` (which hosts are reached only through
+the CDN), and `upstream_health`, `upstream_sni_from_host` and `upstream_tls_verify`
 (how the default upstream is reached). The dashboard and the API change
 none of them, and a restore of one that differs is refused.
 
@@ -214,9 +216,8 @@ again. The secrets of an imported snapshot ask for their passphrase
 once ticked.
 
 A restore of what decides where the dashboard's own host goes (`hosts`,
-`routes`, `backends`, the `upstream_...` settings, `origin_lock`) asks
-for that host typed,
-as the [route editor](routes-and-backends.md#routes-and-backends) does.
+`routes`, `backends`, the `upstream_...` settings) asks for that host
+typed, as the [route editor](routes-and-backends.md#routes-and-backends) does.
 The page then confirms the restore through the new route. If it cannot
 within a minute, the restored settings of tempeh.yaml go back as they
 were; rules and secrets put back stay. Through the admin API and ctl,

@@ -27,12 +27,13 @@ import (
 // them as the file has them. They are who may sign in to the dashboard
 // and as what (dashboard), which peers name the client (trusted_proxies,
 // proxy_proof, proxy_lists, whose cache tempeh writes), which header
-// names its JA4 (ja4_header), how the default upstream is checked and verified, the
-// issuers whose tokens clear a challenge, where the crawlers' ranges are
-// fetched from and kept, the labyrinth's text, the error pages' logo,
+// names its JA4 (ja4_header), which hosts are reached only through those
+// peers (origin_lock), how the default upstream is checked and verified,
+// the issuers whose tokens clear a challenge, where the crawlers' ranges
+// are fetched from and kept, the labyrinth's text, the error pages' logo,
 // and where the Sigma rules are synced from.
 var fileOnlyPaths = [][]string{
-	{"dashboard"}, {"trusted_proxies"}, {"proxy_proof"}, {"proxy_lists"}, {"ja4_header"},
+	{"dashboard"}, {"trusted_proxies"}, {"proxy_proof"}, {"proxy_lists"}, {"ja4_header"}, {"origin_lock"},
 	{"upstream_health"}, {"upstream_sni_from_host"}, {"upstream_tls_verify"},
 	{"challenge", "private_tokens"}, {"bots", "ranges"}, {"labyrinth", "corpus"},
 	{"pages", "logo"}, {"sigma", "sync"}, {"features"},
