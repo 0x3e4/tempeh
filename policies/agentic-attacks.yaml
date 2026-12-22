@@ -95,6 +95,20 @@ rules:
     action: challenge
     tags: [agentic, threatdefence, recon]
 
+  - id: ai-assistant-files
+    title: Looking for the files of AI coding assistants (tokens, MCP servers)
+    # Claude Code's OAuth tokens and settings, and the MCP client files of
+    # Claude Code, Cursor and VS Code, which name servers and often hold
+    # their keys (SANS ISC diary 33150). Only at the web root, where they
+    # have no place: deeper ones are ordinary in a code browser
+    # (/team/app/src/branch/main/.mcp.json). ";x" as in sensitive-files. A
+    # block hides the file if it is there: look for it, change what it holds.
+    when: >
+      [req.path_normalized, req.path_decoded].exists(p, p.matches('(?i)^/([.]claude/([.]credentials|settings|settings[.]local|mcp)[.]json|[.]config/claude/[.]credentials[.]json|[.]mcp[.]json|[.]mcp/config[.]json|[.]cursor/mcp(_config)?[.]json|[.]vscode/mcp[.]json)(;[^/]*)?$'))
+    action: block
+    tags: [agentic, threatdefence, recon]
+    report: [web_app_attack]
+
   - id: agentic-attack-addresses
     title: On ThreatDefence's list of addresses of agentic framework intrusions
     # Only with the list in feeds.lists ({preset: threatdefence/agentic-attacks}).

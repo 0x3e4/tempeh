@@ -144,12 +144,18 @@ ships rules for it. The rules come from the request signatures of
 | `agentic-probe-markers` | the markers their probes leave in the URL (`zzz-nonexistent-xyz123`, `osprobe_`, …) and their headers (`X-ARTX-KEY`) | block |
 | `agentic-jwt-alg-none` | an unsigned JWT (`alg: none`) in the URL or the Authorization header | block |
 | `agentic-scanner-ua` | attack tools seen alongside them, such as ffuf's default User-Agent (medium confidence) | challenge |
+| `ai-assistant-files` | a request at the web root for the files AI coding assistants keep: Claude Code's tokens and settings, the MCP servers of Claude Code, Cursor and VS Code (`/.claude/.credentials.json`, `/.mcp.json`, …) | block |
 | `agentic-attack-addresses` | a client on ThreatDefence's list of addresses from such intrusions | challenge, in shadow |
 
 The first three match fingerprints nobody else sends, so they block from
 the start. An unsigned JWT is an attack on any application that accepts
 one: it lets anyone sign in as anyone. If one of your applications takes
 unsigned tokens by design, set `agentic-jwt-alg-none` to shadow.
+
+`ai-assistant-files` hides such a file from the request it stops. If a
+site of yours has one at its root, take it away and change the keys in it.
+Deeper paths pass (`/team/app/src/branch/main/.mcp.json`), since a code
+browser has them.
 
 The AI agents people use for their work (Claude Code reading a page, Qwen
 Code, Kimi CLI, opencode, Agent Zero) are not among them. Their User-Agents
@@ -163,7 +169,7 @@ LuaN1ao, Decepticon, Strix):
 | --- | --- | --- |
 | `agentic-framework-ua-more` | their User-Agents, such as `BugTraceAI/2.5 Security Scanner`, `RedAmon-AISurfaceRecon/1.0`, `antifox/1.0` | block |
 | `agentic-artex-ua` | ARTEX's name as a word of its own in the User-Agent, whatever the role or version: `Artex`, `Mozilla/5.0 (artex-recon)`, `ArtExVerify/2.1` | block |
-| `agentic-framework-probes` | their probe markers in the URL (`bugtraceomni7x9z`, `BT7331`, `XALG0R1XTEST`, `rdmncb=`, …) and headers (`X-Redamon-Ctx`, an `Origin` of `https://csrf-attacker.example`) | block |
+| `agentic-framework-probes` | their probe markers in the URL (`bugtraceomni7x9z`, `BT7331`, `XALG0R1XTEST`, `rdmncb=`, …) and headers (`X-Redamon-Ctx`, `X-Cairn-Internal-Token`, an `Origin` of `https://csrf-attacker.example`) | block |
 | `agentic-framework-body` | their markers in the request body (`body.text`): RedAmon's MCP client name, Xalgorix's XXE anchors, the accounts they sign up (`xalgotest123`, `btai_test_…`) | block |
 | `agentic-framework-stale-ua` | a browser's User-Agent no browser sends: cut off after `AppleWebKit/537.36`, or Chrome's version in two parts (`Chrome/124.0`) | 20 points, in shadow |
 
@@ -180,7 +186,7 @@ shadow with `rule_modes: {agentic-artex-ua: shadow}`; for that test,
 for ARTEX's response headers and its domain watch what your machines call
 out to, which does not pass through tempeh: they belong in Suricata.
 
-Others (PentAGI, PentestGPT, PentestCode, Cairn) send nothing of their
+Others (PentAGI, PentestGPT, PentestCode) send nothing of their
 own: they run nmap, ffuf, nuclei, sqlmap and curl as those come. Strix
 tells its model never to mark a request. The probe rule reads the first 2 KB of the path and of the query,
 where the frameworks put their markers: over all of an 8 KB URL it would

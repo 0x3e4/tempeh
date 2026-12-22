@@ -11,7 +11,7 @@
 #   Decepticon   github.com/BitterSecurity/Decepticon    6b15092d
 #   Strix        github.com/usestrix/strix               aa66dc20
 #
-# Several of them (PentAGI, PentestGPT, PentestCode, Cairn) send nothing of
+# Several of them (PentAGI, PentestGPT, PentestCode) send nothing of
 # their own: they run nmap, ffuf, nuclei, sqlmap and curl as those come,
 # which the other rules see. Strix tells its model never to mark a request;
 # only a skill example of its is here.
@@ -77,7 +77,7 @@ rules:
         '|xalgorix-(nonexistent|missing|xxe)-|xalg0r1xtest|xalgotest123' +
         '|redamon-poc[.]invalid|rdmnxss9173rdmn|rdmn<svg/onload=1>|[?&]rdmncb=|proof_write_redamon|redamon_(zip|tar)slip_(proof|ok)|/etc/redamon_check|redamon-aisurfacerecon' +
         '|strix-nfkc'))
-      || "x-redamon-ctx" in req.headers
+      || ["x-redamon-ctx", "x-cairn-internal-token"].exists(h, h in req.headers)
       || ["origin", "referer"].exists(h, h in req.headers && req.headers[h].lowerAscii().startsWith("https://csrf-attacker.example"))
       || ["x-forwarded-host", "x-host", "x-forwarded-server", "x-original-host", "forwarded"].exists(h,
         h in req.headers && req.headers[h].lowerAscii().contains("redamon-poc.invalid"))

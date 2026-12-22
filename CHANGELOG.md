@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `agentic-artex-ua` (block): the attack framework ARTEX by its name as a word of its own in the User-Agent, whatever the role or version (`Artex`, `Mozilla/5.0 (artex-recon)`, `ArtExVerify/2.1`, `artex-auth-pentest`). With `agentic-framework-ua` it covers the User-Agents of the Emerging Threats signatures of December 2026. Other products (`Cartex/1.0`, `smartex-agent`) and contact addresses are left alone.
+- `policies/exploits.yaml`: rules for exploits seen in the wild, each blocking the published requests of one vulnerability until the software is patched. `iis-cookieless-path` (ASP.NET cookieless tokens with a path trick, CVE-2026-105519 and CVE-2026-142748), `nextjs-server-action-rce` (CVE-2026-75604), `vite-dev-server-rce` (CVE-2026-140097), `known-backdoor` (webshells on Citrix NetScaler, the RPC endpoint planted on Vite servers) and `java4shell-poc-ua` (CVE-2026-114938).
+- `ai-assistant-files` (block): a request at the web root for the files AI coding assistants keep there, with their tokens and MCP servers (`/.claude/.credentials.json`, `/.mcp.json`, `/.cursor/mcp.json`, …). Deeper paths, as a code browser has them, are left alone.
+- `agentic-framework-probes` also blocks the header `X-Cairn-Internal-Token` of the Rabbit/Cairn framework.
 
 ### Changed
 

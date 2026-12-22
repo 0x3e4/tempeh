@@ -184,6 +184,29 @@ kept in the data directory. An exception kept there for a rule that went
 (a SigmaHQ rule retired, say) is a warning at every reload; `tempeh ctl
 except <id> -rm -when '…'` takes it out.
 
+## Rules for exploits
+
+`policies/exploits.yaml` blocks the published requests of single
+vulnerabilities that are attacked now. A rule knows the requests seen so
+far; only the patch closes the hole.
+
+| Rule | What | For |
+| --- | --- | --- |
+| `iis-cookieless-path` | an ASP.NET cookieless token (`/(S(…))/`) with `..`, an overlong dot or a `%uXXXX` escape in the path | CVE-2026-105519, CVE-2026-142748 |
+| `nextjs-server-action-rce` | a server action that loads a Node.js module, or its manifest read through `/_next/data/` | CVE-2026-75604 |
+| `vite-dev-server-rce` | code in the name of a Vite virtual module | CVE-2026-140097 |
+| `known-backdoor` | the command headers of webshells on Citrix NetScaler, the `/_sw_rpc` endpoint planted on Vite servers | |
+| `java4shell-poc-ua` | the public exploits' User-Agent `java4shell-…` | CVE-2026-114938 |
+
+The requests are described after the
+[Emerging Threats Open](https://rules.emergingthreats.net/open/) rules of
+December 2026. An old ASP.NET site that keeps its session in the path is
+left alone: the token alone never matches. The Next.js rule reads
+`body.text`, the first 4 KB, and a payload behind that passes.
+
+Before you turn one off for a false positive, make an
+[exception](#exceptions) for the path it is wrong on.
+
 ## CEL functions
 
 Available extensions:
