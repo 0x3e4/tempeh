@@ -45,10 +45,12 @@ cp internal/api/dashboard/fonts/*.woff2 internal/api/dashboard/fonts/OFL.txt "$o
 awk -v out="$out" -v repo="$repo" -f scripts/docs.awk docs/*.md
 
 # Every page must be in mkdocs.yml's nav (MkDocs, strict, fails on one
-# there that does not exist).
+# there that does not exist). A checkout on Windows may end its lines in
+# CRLF, which the grep in the image does not take for a line's end.
+nav=$(tr -d '\r' <mkdocs.yml)
 for f in docs/*.md; do
   p=$(basename "$f")
-  grep -q " $p$" mkdocs.yml || { echo "docs: $p is not in mkdocs.yml's nav" >&2; exit 1; }
+  printf '%s\n' "$nav" | grep -q " $p$" || { echo "docs: $p is not in mkdocs.yml's nav" >&2; exit 1; }
 done
 
 case ${1:-} in

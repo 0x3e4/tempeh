@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The documentation image builds from a checkout on Windows: with `mkdocs.yml` in CRLF it failed with *is not in mkdocs.yml's nav*. The repository now checks out with LF on every machine (`.gitattributes`), so scripts and rule files go into the images as they are committed.
+
 ## [0.50.1] - 2026-12-22
 
 ### Fixed

@@ -1,0 +1,6 @@
+# LF on every machine, Windows too: the files go into Linux images as they
+# are checked out, where a script or a rule file in CRLF is another file.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary
