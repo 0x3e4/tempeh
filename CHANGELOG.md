@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-22
+
 ### Added
 
 - Blocking at the CDN, first half (`edge_push`, off by default): tempeh shows which bans of addresses a list at Cloudflare would hold, so that Cloudflare could refuse those clients at its edge, and which it holds back and why. Held back are bans that touch a trusted proxy, a CDN's own ranges, what `edge_push.never` names or an address the dashboard was used from in the last day, and bans that are short, wide or not public. `mode: dry_run` reads the list and writes nothing. See it with `tempeh ctl edge-push`, `GET /v1/edge-push`, in the status and in the metrics `tempeh_edge_push_*`. See docs/blocking-at-the-cdn.md.
@@ -3763,7 +3765,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.51.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.52.0...HEAD
+[0.52.0]: https://github.com/0x3e4/tempeh/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/0x3e4/tempeh/compare/v0.50.1...v0.51.0
 [0.50.1]: https://github.com/0x3e4/tempeh/compare/v0.50.0...v0.50.1
 [0.50.0]: https://github.com/0x3e4/tempeh/compare/v0.49.0...v0.50.0
