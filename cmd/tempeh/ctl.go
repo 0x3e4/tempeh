@@ -69,15 +69,20 @@ Commands:
   rule-sources diff|take|keep <rule-id>
                                   a change that waits: show it, take it, or keep
                                   the rule as it is
+  rule-sources send <name> <rule-id> [-note text] [-yes]
+                                  a rule of your own to a rule hub, which may take
+                                  it; without -yes only shows what would be sent
   edge-push                       the bans a list at the CDN would hold (edge_push),
                                   those held back and why, and how the list is
   edge-push sync                  look at the CDN's list now
   rule-hub                        the rules shared with your other tempehs
                                   (rule_hub), and which of them have them
-  rule-hub on -host <name> [-packs a,b] | off
-                                  share them, or stop; written into tempeh.yaml
+  rule-hub on -host <name> [-packs a,b] [-inbox] | off
+                                  share them, or stop; -inbox takes rules from
+                                  them too; written into tempeh.yaml
   rule-hub add|rm <node>          a connection code for another tempeh, or take
                                   its code back
+  rule-hub show|take|reject <id>  a rule one of them sent, which waits
   bypass all|<host> -for 1h [-reason text]
                                   stop enforcing for a while, at most 24h
   bypass off all|<host>           enforce again

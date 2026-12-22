@@ -24,7 +24,10 @@ const ruleSourcesUsage = `usage: tempeh ctl rule-sources                        
        tempeh ctl rule-sources rm NAME
        tempeh ctl rule-sources sync NAME                    look at the source now
        tempeh ctl rule-sources diff RULE                    the change of a rule that waits
-       tempeh ctl rule-sources take|keep RULE               take it, or keep the rule as it is`
+       tempeh ctl rule-sources take|keep RULE               take it, or keep the rule as it is
+       tempeh ctl rule-sources send NAME RULE [-note TEXT] [-yes]
+                                                            a rule of your own to a rule hub, which may take it;
+                                                            without -yes only shows what would be sent`
 
 func (c *ctl) ruleSources(args []string) error {
 	const path = "/v1/rule-sources"
@@ -79,6 +82,43 @@ func (c *ctl) ruleSources(args []string) error {
 		}
 	case "sync":
 		if err := c.do("POST", at+"/sync", nil, &rep); err != nil {
+			return err
+		}
+	case "send":
+		rule, rest := splitArg(rest)
+		fs := flag.NewFlagSet("rule-sources send", flag.ExitOnError)
+		note := fs.String("note", "", "what it is for, for whoever decides on it")
+		yes := fs.Bool("yes", false, "send it")
+		fs.Parse(rest)
+		if rule == "" || fs.NArg() > 0 {
+			return errors.New(ruleSourcesUsage)
+		}
+		at += "/send/" + url.PathEscape(rule)
+		var p api.RuleSendPreview
+		asJSON := c.json
+		c.json = asJSON && !*yes
+		err := c.do("GET", at, nil, &p)
+		if c.json = asJSON; err != nil {
+			return err
+		}
+		if !asJSON {
+			fmt.Printf("to %s: this, the note and the token of this tempeh, nothing else\n\n%s\n\n", clean(p.URL), clean2(p.YAML))
+			if len(p.Named) > 0 {
+				fmt.Println("it names:", clean(strings.Join(p.Named, ", ")))
+			}
+		}
+		switch {
+		case p.Why != "":
+			return errors.New(p.Why)
+		case len(p.Own) > 0:
+			return fmt.Errorf("not sent: the rule names what is this tempeh's own (%s)", clean(strings.Join(p.Own, ", ")))
+		case !*yes:
+			if !asJSON {
+				fmt.Println("not sent yet: once more with -yes")
+			}
+			return nil
+		}
+		if err := c.do("POST", at, api.RuleSend{Hash: p.Hash, Note: *note}, &rep); err != nil {
 			return err
 		}
 	case "diff", "take", "keep":
@@ -175,6 +215,13 @@ func printRuleSources(rep *api.RuleSources) {
 		}
 		for _, r := range s.Refused {
 			fmt.Printf("not taken: %s%s: %s\n", clean(r.Pack), clean(r.ID), clean(r.Why))
+		}
+		for _, r := range s.Sent {
+			fmt.Printf("sent: %s, %s", clean(r.Rule), r.State)
+			if r.Note != "" {
+				fmt.Printf(": %s", clean(r.Note))
+			}
+			fmt.Println()
 		}
 		for _, id := range s.Own {
 			fmt.Printf("yours runs instead: %s\n", clean(id))

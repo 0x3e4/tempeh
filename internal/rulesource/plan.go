@@ -65,6 +65,8 @@ type State struct {
 	// Kept are the changes someone said no to, by rule: their hashes.
 	Kept    map[string]string `json:"kept,omitempty"`
 	Refused []Refused         `json:"refused,omitempty"`
+	// Sent are the rules of this machine sent to the source, a hub, by id.
+	Sent map[string]Sent `json:"sent,omitempty"`
 
 	rel *Release
 }
@@ -140,6 +142,7 @@ func Plan(prev *State, src Source, rel *Release, text string, running map[string
 			waited[c.ID] = c.Hash
 		}
 		kept = prev.Kept
+		st.Sent = prev.Sent
 	}
 	// A file's rule that runs is what is in force, whatever came before.
 	for id, r := range local {

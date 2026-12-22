@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [Rules from the nodes](docs/subscribing-to-rules.md#rules-from-the-nodes) (`rule_hub.inbox`, off by default): one of your tempehs can send a rule of its own up to the one that shares its rules. It shows what goes out first, and sends nothing that names a host, address or secret of its own. At the hub the rule waits until an admin takes it, then it reaches the others like any rule there. On the *Rules* page, with `tempeh ctl rule-sources send` and `tempeh ctl rule-hub show|take|reject`, or through `/v1/rule-hub/inbox`.
+
 ## [0.52.0] - 2026-12-22
 
 ### Added

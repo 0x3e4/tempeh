@@ -710,6 +710,7 @@
     </div>
     <p class="meta block__lede">Your other tempehs can take the rules of this one: your own policy files and the rules added here. Each connects with a code of its own, and what you change here reaches them within minutes.</p>
     <p class="meta" id="hub-note" hidden></p>
+    <div class="region" id="hub-waiting"></div>
     <div class="region" id="hub"></div>
     <form class="route-form" id="hub-node-form" novalidate hidden>
       <div class="field-row">
@@ -1391,6 +1392,24 @@
     </button></form>
   </div>
   <div class="explain__body" id="ja4-body"></div>
+</dialog>
+
+<!-- a rule of one's own to a rule hub (sendRule in app.js): what goes out, to the last character, before it does -->
+<dialog class="explain" id="send-dialog" aria-labelledby="send-title">
+  <div class="explain__head">
+    <h1 class="explain__title" id="send-title">Send this rule to the hub</h1>
+    <form method="dialog"><button type="submit" class="btn btn--icon" aria-label="Close" title="Close">
+      <svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3.47 2.4 8 6.94l4.53-4.54 1.07 1.07L9.06 8l4.54 4.53-1.07 1.07L8 9.06 3.47 13.6 2.4 12.53 6.94 8 2.4 3.47z"/></svg>
+    </button></form>
+  </div>
+  <form class="explain__body" id="send-form" novalidate>
+    <label class="field" id="send-hub-field" hidden><span class="field__label">hub</span> <select id="send-hub" class="select" translate="no"></select></label>
+    <div class="region" id="send-what"></div>
+    <label class="field send-note"><span class="field__label">a note for whoever decides on it</span>
+      <input id="send-note" class="input" type="text" autocomplete="off" maxlength="500" autofocus></label>
+    <p class="source-error" id="send-error" role="alert"></p>
+    <p class="explain__acts"><button type="submit" class="btn" id="send-go">send</button></p>
+  </form>
 </dialog>
 
 <button type="button" class="btn btn--icon to-top" id="to-top" aria-label="Back to the top" title="Back to the top" hidden>

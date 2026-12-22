@@ -24,6 +24,9 @@ type fakeSourcer struct {
 	seq  int64
 	yaml string
 	err  error
+
+	sent    []rulesource.Proposal
+	sendErr error
 }
 
 func (f *fakeSourcer) file(src rulesource.Source) string {
@@ -67,6 +70,21 @@ func (f *fakeSourcer) Sync(_ context.Context, src rulesource.Source) (*rulesourc
 	st, d := rulesource.Plan(prev, src, rel, string(text), running, nil)
 	f.write(src, st)
 	return d, nil
+}
+
+func (f *fakeSourcer) Send(_ context.Context, src rulesource.Source, p rulesource.Proposal, by string) (rulesource.Sent, error) {
+	f.sent = append(f.sent, p)
+	if f.sendErr != nil {
+		return rulesource.Sent{}, f.sendErr
+	}
+	spec, _ := rulesource.Spec(p.Rule)
+	st, err := rulesource.ReadState(f.a.Config().RuleSourcesDir(), src.Name)
+	if err != nil || st == nil {
+		st = &rulesource.State{}
+	}
+	s := rulesource.Sent{Hash: rulesource.TextHash(p.Rule), At: time.Now(), By: by, State: rulesource.Waiting}
+	f.write(src, st.WithSent(spec.ID, s))
+	return s, nil
 }
 
 func (f *fakeSourcer) Decide(src rulesource.Source, id, hash string, take bool) error {

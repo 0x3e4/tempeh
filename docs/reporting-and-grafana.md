@@ -393,8 +393,11 @@ one 401.
 | `POST /v1/rule-sources` `{"preset":"tempeh"}` or `{"name":"…","url":"…","key":"…"}` or `{"join":"…"}`, `PUT`/`DELETE /v1/rule-sources/{name}` | admin | subscribe, change `packs` and `trust` (or the token, with a new `join`), or end it; written into tempeh.yaml |
 | `POST /v1/rule-sources/{name}/sync` | admin | look at the source now |
 | `POST /v1/rule-sources/{name}/changes/{id}` `{"hash":"…","take":true}` | admin | take the change of an enforced rule, or keep the rule (`false`); `hash` is the change's as listed, so one that changed since is refused |
-| `GET /v1/rule-hub` | viewer | the [rules shared with your other tempehs](subscribing-to-rules.md#sharing-rules-between-your-own-tempehs): what is published, the packs there are, and the nodes with when each last asked |
-| `PUT /v1/rule-hub` `{"host":"…","packs":[]}`, `DELETE /v1/rule-hub` | admin | share them, or stop; written into tempeh.yaml |
+| `GET /v1/rule-hub` | viewer | the [rules shared with your other tempehs](subscribing-to-rules.md#sharing-rules-between-your-own-tempehs): what is published, the packs there are, the nodes with when each last asked, and the rules they sent that wait (`waiting`) |
+| `PUT /v1/rule-hub` `{"host":"…","packs":[],"inbox":true}`, `DELETE /v1/rule-hub` | admin | share them, and take rules from the nodes, or stop; written into tempeh.yaml |
+| `POST /v1/rule-hub/inbox/{id}` `{"hash":"…","take":true,"mode":"keep"}` | admin | take a [rule a node sent](subscribing-to-rules.md#rules-from-the-nodes), or reject it (`false`, with a `note` for the node); `hash` is the rule's as listed, so another version is refused |
+| `GET /v1/rule-sources/{name}/send/{rule}` | viewer | what would be sent to a hub: the rule's text, its `hash`, and what of this tempeh it names (`own`) |
+| `POST /v1/rule-sources/{name}/send/{rule}` `{"hash":"…","note":"…"}` | admin | send it |
 | `POST /v1/rule-hub/nodes` `{"name":"…"}`, `DELETE /v1/rule-hub/nodes/{id}` | admin | make a node and its connection code (`code`, in this answer only), or take it back |
 | `POST /v1/reload` | admin | reload rules from disk; `restart` names what changed that only a restart takes up, `warnings` rules too costly for ordinary large requests |
 | `GET /v1/thresholds` | viewer | the score thresholds for every host, and the hosts with their own (`thresholds.hosts`), the closest first: what decides them and which of the three each entry sets |

@@ -76,7 +76,7 @@ addresses, whoever set the server; an Apprise server on the same host
 | `bypass` | protection was turned off or back on, or everyone is challenged |
 | `reload_error` | a config or rule reload failed; the previous rules stay active |
 | `sigma_sync` | `sigma.sync` brought new, changed or removed rules (ids and titles, and how to enforce them) |
-| `rule_source` | a [source of subscribed rules](subscribing-to-rules.md#subscribing-to-rules) brought new, changed or removed rules, or a change to an enforced one waits for you |
+| `rule_source` | a [source of subscribed rules](subscribing-to-rules.md#subscribing-to-rules) brought new, changed or removed rules, or a change to an enforced one waits for you; also a rule that [a node sent](subscribing-to-rules.md#rules-from-the-nodes) |
 | `mcp` | an [MCP client](mcp-access-to-tempeh.md#mcp-access-to-tempeh) banned, unbanned, forgave or challenged everyone, or showed a code or refresh token that was used before (the grant ended) |
 | `anomaly` | traffic left what is normal for the hour, a host's anomalies in one message, and again when they ended ([Anomalies](anomalies.md#anomalies)) |
 | `login_unusual` | a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels in the time between, once an hour per account at most ([Unusual logins](logins.md#unusual-logins)) |

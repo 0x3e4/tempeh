@@ -46,6 +46,9 @@ type Hub struct {
 	Name string `yaml:"name" json:"name"`
 	// Packs are those shared; none named: all, those to come too.
 	Packs []string `yaml:"packs" json:"packs"`
+	// Inbox takes rules from the nodes: they wait until someone here takes
+	// them (Proposal).
+	Inbox bool `yaml:"inbox" json:"inbox"`
 }
 
 // On reports whether the hub is on.
@@ -60,7 +63,7 @@ var hubHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z
 func (h *Hub) Resolve() error {
 	h.Host = strings.ToLower(strings.TrimSpace(h.Host))
 	if h.Host == "" {
-		if h.Name != "" || len(h.Packs) > 0 {
+		if h.Name != "" || len(h.Packs) > 0 || h.Inbox {
 			return errors.New("rule_hub: host is missing: the name its nodes ask it under")
 		}
 		return nil
@@ -126,16 +129,7 @@ func HubPacks(files []engine.RuleFile, mode func(id string) engine.Mode) ([]Pack
 					return nil, fmt.Errorf("%s: %w", f.Path, err)
 				}
 			}
-			for i, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-				switch {
-				case i == 0:
-					b.WriteString("  - " + l + "\n")
-				case l == "":
-					b.WriteString("\n")
-				default:
-					b.WriteString("    " + l + "\n")
-				}
-			}
+			b.WriteString(item(text))
 		}
 	}
 	out := make([]Pack, 0, len(texts))
@@ -144,6 +138,22 @@ func HubPacks(files []engine.RuleFile, mode func(id string) engine.Mode) ([]Pack
 	}
 	slices.SortFunc(out, func(a, b Pack) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// item is an entry as an item of rules:, as it was written.
+func item(text string) string {
+	var b strings.Builder
+	for i, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		switch {
+		case i == 0:
+			b.WriteString("  - " + l + "\n")
+		case l == "":
+			b.WriteString("\n")
+		default:
+			b.WriteString("    " + l + "\n")
+		}
+	}
+	return b.String()
 }
 
 var notInPack = regexp.MustCompile(`[^a-z0-9]+`)

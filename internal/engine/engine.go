@@ -135,6 +135,9 @@ type RuleSet struct {
 	// what runs here, not what a file says by now.
 	Files    []RuleFile
 	FilesErr error
+	// StoodBack are the rules of a hub left out, by id, with the mode each
+	// would run in: one of this machine's own, enforced, is the same one.
+	StoodBack map[string]Mode
 	// Counters per rule, shared by rule ID with the set this one replaced
 	// (Engine.Swap): a reload keeps the counts, and requests still on the
 	// old set count towards them too.

@@ -293,6 +293,11 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	// And the rules they sent up, until someone decides on them.
+	hubInbox, err := state.NewHubInbox(stateFile(cfg, "rule-hub-inbox.json"))
+	if err != nil {
+		return err
+	}
 	var mcpStore *state.MCP // the MCP server's grants (dashboard.mcp)
 	if cfg.Dashboard.MCP.Enabled() {
 		if mcpStore, err = state.NewMCP(func(name string) string { return stateFile(cfg, name) }); err != nil {
@@ -318,6 +323,7 @@ func cmdRun(args []string) error {
 		tokens.Pend()
 		secrets.Pend()
 		hubNodes.Pend()
+		hubInbox.Pend()
 		offenders.Pend()
 		proofsSeen.Pend()
 		signedInFrom.Pend()
@@ -342,6 +348,7 @@ func cmdRun(args []string) error {
 			func() error { return tokens.Share(cl.Set("api_tokens")) },
 			func() error { return secrets.Share(cl.Set("secrets")) },
 			func() error { return hubNodes.Share(cl.Set("rule_hub_nodes"), cl.Set("rule_hub_looks")) },
+			func() error { return hubInbox.Share(cl.Set("rule_hub_inbox")) },
 			func() error { return offenders.Share(cl.Set("offenders")) },
 			func() error { return proofsSeen.Share(cl.Set("proofs_seen")) },
 			func() error { return signedInFrom.Share(cl.Set("signed_in")) },
@@ -349,15 +356,18 @@ func cmdRun(args []string) error {
 		if shares != nil {
 			pending = append(pending, func() error { return shares.Share(cl.Set("shares")) })
 		}
+		// Codes and refresh tokens are claimed before they are used, a rule a
+		// node sent before it is decided on: changes to Redis are not atomic
+		// across hosts.
+		claim := func(name string, until time.Time) (bool, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			return cl.Claim(ctx, name, until)
+		}
+		hubInbox.Claim = claim
 		if mcpStore != nil {
 			pending = append(pending, func() error { return mcpStore.Share(func(n string) state.Store { return cl.Set(n) }) })
-			// Codes and refresh tokens are claimed before they are used:
-			// changes to Redis are not atomic across hosts.
-			mcpStore.Claim = func(name string, until time.Time) (bool, error) {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				return cl.Claim(ctx, name, until)
-			}
+			mcpStore.Claim = claim
 		}
 		shareState = func() error {
 			for len(pending) > 0 {
@@ -532,7 +542,7 @@ func cmdRun(args []string) error {
 	srv.Privacy = pseudonyms
 	srv.Bots = botRules
 	srv.Shares = shares
-	hub := &ruleHub{cfg: current.Load, rules: eng.Rules, secrets: secrets, nodes: hubNodes, log: log, cl: cl, version: version, wake: make(chan struct{}, 1)}
+	hub := &ruleHub{cfg: current.Load, rules: eng.Rules, secrets: secrets, nodes: hubNodes, inbox: hubInbox, log: log, cl: cl, version: version, wake: make(chan struct{}, 1)}
 	srv.RuleHub = hub
 	// The look of each host's own pages, for pages.from_site.
 	srv.SetSites(sitestyle.New(srv.SiteGet, stateFile(cfg, "site-looks.json"), log))
@@ -550,6 +560,7 @@ func cmdRun(args []string) error {
 	srv.Blocklist.MaxTTL = max(2*cfg.Kernel.EscalateTTL, 24*time.Hour)
 	srv.Notifier = notify.New(api.NotifyOptions(cfg, secrets.Values()), log)
 	notifier.Store(srv.Notifier)
+	hub.notify = srv.Notifier
 	if o := srv.Notifier.Options(); o.AppriseURL != "" {
 		log.Info("notifications via apprise", "url", redactURL(o.AppriseURL), "events", o.Events)
 	}
@@ -1064,6 +1075,9 @@ func cmdRun(args []string) error {
 			}
 			if err := hubNodes.Refresh(); err != nil {
 				log.Warn("the hub's nodes not reloaded", "err", err)
+			}
+			if err := hubInbox.Refresh(); err != nil {
+				log.Warn("the rules the hub's nodes sent not reloaded", "err", err)
 			}
 			if err := offenders.Refresh(); err != nil {
 				log.Warn("repeat offenders not reloaded", "err", err)

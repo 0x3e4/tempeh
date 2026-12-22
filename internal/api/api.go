@@ -37,6 +37,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/privacy"
 	"github.com/0x3e4/tempeh/internal/rollout"
+	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/search"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -117,6 +118,8 @@ type API struct {
 	SignedIn *state.SignedIn
 	// RuleHub shares this machine's rules with its nodes (optional).
 	RuleHub RuleHubber
+	// hubProposals are the rules nodes sent, as read for whoever decides.
+	hubProposals rulesource.Proposals
 	// SigmaStore passes uploaded Sigma rules on to workers on other hosts
 	// (cluster.redis; optional): rule id, YAML.
 	SigmaStore state.Store
@@ -230,7 +233,10 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/rule-sources/{name}", write(a.removeRuleSource))
 	mux.HandleFunc("POST /v1/rule-sources/{name}/sync", write(a.syncRuleSource))
 	mux.HandleFunc("POST /v1/rule-sources/{name}/changes/{id}", write(a.decideRuleChange))
+	mux.HandleFunc("GET /v1/rule-sources/{name}/send/{id}", read(a.previewRuleSend))
+	mux.HandleFunc("POST /v1/rule-sources/{name}/send/{id}", write(a.sendRule))
 	mux.HandleFunc("GET /v1/rule-hub", read(a.getRuleHub))
+	mux.HandleFunc("POST /v1/rule-hub/inbox/{id}", write(a.decideHubRule))
 	mux.HandleFunc("PUT /v1/rule-hub", write(a.setRuleHub))
 	mux.HandleFunc("DELETE /v1/rule-hub", write(a.removeRuleHub))
 	mux.HandleFunc("POST /v1/rule-hub/nodes", write(a.addHubNode))

@@ -140,6 +140,11 @@ func (s *sourceSyncer) running() map[string]rulesource.Running {
 			out[m.ID] = rulesource.Running{Mode: m.Mode, Local: m.Origin == ""}
 		}
 	}
+	// One that stands back for its twin here is as enforced as it will be
+	// once that is deleted: a change to it waits.
+	for id, m := range s.rules().StoodBack {
+		out[id] = rulesource.Running{Mode: m}
+	}
 	return out
 }
 
@@ -251,6 +256,27 @@ func (s *sourceSyncer) sync(ctx context.Context, src rulesource.Source, force bo
 			}
 		}
 	}
+	// What became of the rules sent there, before its release is planned:
+	// one taken must not run twice. A hub that does not say is asked again
+	// with the next look.
+	if ferr == nil && prev != nil && len(prev.Sent) > 0 {
+		var said map[string]rulesource.Answer
+		var aerr error
+		if prev.Open() {
+			if src.Token == "" {
+				src.Token, _ = src.Bearer(s.secrets())
+			}
+			said, aerr = rulesource.AskInbox(ctx, s.client, src)
+		}
+		if aerr != nil {
+			s.log.Warn("the hub does not say what became of the rules sent", "source", src.Name, "err", aerr)
+		} else if next, changed := prev.Asked(said, s.local, time.Now()); changed {
+			if err := s.keepSent(src, next); err != nil {
+				return nil, err
+			}
+			prev = next
+		}
+	}
 	var diff *rulesource.Diff
 	if have {
 		if diff, err = s.plan(src, prev, rel, text, force); err != nil {
@@ -265,6 +291,83 @@ func (s *sourceSyncer) sync(ctx context.Context, src rulesource.Source, force bo
 		err = ferr
 	}
 	return diff, err
+}
+
+// local reports whether a rule of this machine's own files runs under id.
+func (s *sourceSyncer) local(id string) bool {
+	r, ok := s.running()[id]
+	return ok && r.Local
+}
+
+// keepSent writes what is known of the rules sent, and reloads: it decides
+// which of two copies of a rule runs.
+func (s *sourceSyncer) keepSent(src rulesource.Source, st *rulesource.State) error {
+	if err := s.noteSent(src, st); err != nil {
+		return err
+	}
+	if _, err := s.reload(); err != nil {
+		return fmt.Errorf("saved, but the reload failed: %w", err)
+	}
+	return nil
+}
+
+func (s *sourceSyncer) noteSent(src rulesource.Source, st *rulesource.State) error {
+	data, err := st.Encode()
+	if err != nil {
+		return err
+	}
+	return s.write(src.Name, data)
+}
+
+// Send implements api.RuleSourcer: it sends a rule of this machine to a
+// hub, where it waits for a person.
+func (s *sourceSyncer) Send(ctx context.Context, src rulesource.Source, p rulesource.Proposal, by string) (rulesource.Sent, error) {
+	var none rulesource.Sent
+	spec, err := rulesource.ReadProposal(p.Rule)
+	if err != nil {
+		return none, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := s.lock(30 * time.Second)
+	if err != nil {
+		return none, err
+	}
+	defer unlock()
+	st, err := s.read(src.Name)
+	if err != nil {
+		return none, err
+	}
+	if _, _, ok := st.Reopen(src); !ok {
+		return none, errors.New("nothing came from " + src.Name + " yet: look at it first")
+	}
+	if src.Token, err = src.Bearer(s.secrets()); err != nil {
+		return none, err
+	}
+	// Noted before it goes: an answer that is lost, or a browser that goes
+	// away, must not leave the hub with a rule nobody here knows of.
+	now := time.Now().UTC()
+	sent := rulesource.Sent{Hash: rulesource.TextHash(p.Rule), At: now, By: by, State: rulesource.Waiting, Since: now}
+	if err := s.noteSent(src, st.WithSent(spec.ID, sent)); err != nil {
+		return none, err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sourceTimeout)
+	defer cancel()
+	a, err := rulesource.Propose(ctx, s.client, src, p)
+	if rulesource.Unsure(err) {
+		return none, fmt.Errorf("%w; it may have the rule all the same: the next look at %s tells", err, src.Name)
+	}
+	if err != nil {
+		if uerr := s.noteSent(src, st); uerr != nil {
+			s.log.Warn("a rule the hub refused stays noted as sent", "source", src.Name, "rule", spec.ID, "err", uerr)
+		}
+		return none, err
+	}
+	sent.State, sent.Note = a.State, a.Note
+	if err := s.keepSent(src, st.WithSent(spec.ID, sent)); err != nil {
+		return none, fmt.Errorf("the hub has it, but that is not noted here: %w", err)
+	}
+	return sent, nil
 }
 
 // plan puts into effect what rel brings, when it brings anything.

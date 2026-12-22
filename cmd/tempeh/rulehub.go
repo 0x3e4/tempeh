@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/flock"
 	"github.com/0x3e4/tempeh/internal/logship"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -39,6 +41,9 @@ type ruleHub struct {
 	rules   func() *engine.RuleSet
 	secrets *state.Secrets
 	nodes   *state.HubNodes
+	inbox   *state.HubInbox
+	sent    rulesource.Proposals
+	notify  *notify.Notifier // nil: no alerts
 	log     *slog.Logger
 	cl      *cluster.Cluster // nil: the workers share the directory
 	version string
@@ -86,6 +91,77 @@ func (h *ruleHub) Serves(host string) bool {
 
 // Nodes implements edge.RuleHub.
 func (h *ruleHub) Nodes() *state.HubNodes { return h.nodes }
+
+// Inbox implements api.RuleHubber.
+func (h *ruleHub) Inbox() *state.HubInbox { return h.inbox }
+
+// Takes implements edge.RuleHub.
+func (h *ruleHub) Takes() bool { hub := h.cfg().RuleHub; return hub.On() && hub.Inbox }
+
+// Take implements edge.RuleHub: it checks a rule a node sent and lets it
+// wait for a person. One that runs here already is taken.
+func (h *ruleHub) Take(node state.HubNode, p rulesource.Proposal) (rulesource.Answer, int, error) {
+	spec, err := h.sent.Read(p.Rule)
+	if err == nil {
+		err = rulesource.CheckNote(p.Note)
+	}
+	if err != nil {
+		return rulesource.Answer{}, http.StatusUnprocessableEntity, err
+	}
+	now := time.Now().UTC()
+	sent := state.HubProposal{Node: node.ID, Name: node.Name, Rule: spec.ID, Title: spec.Title,
+		YAML: p.Rule, Hash: rulesource.TextHash(p.Rule), Note: p.Note}
+	put := h.inbox.Put
+	here, herr := rulesource.OwnRule(h.rules().Files, spec.ID)
+	runs := herr == nil && rulesource.SameRule(here, p.Rule)
+	if runs {
+		put = h.inbox.PutTaken // in place of a version that waits
+	}
+	e, news, err := put(sent, now)
+	switch {
+	case errors.Is(err, state.ErrHubNodeFull), errors.Is(err, state.ErrHubInboxFull):
+		return rulesource.Answer{}, http.StatusConflict, err
+	case err != nil:
+		h.log.Error("a rule a node sent is not kept", "node", node.Name, "rule", spec.ID, "err", err)
+		return rulesource.Answer{}, http.StatusServiceUnavailable, errors.New("not kept: try again later")
+	}
+	if runs {
+		return answerOf(e), 0, nil
+	}
+	if e.At.Equal(now) { // not the one that waits already
+		h.log.Info("a node sent a rule: it waits for someone to take it", logship.StreamKey, logship.StreamAudit,
+			"node", node.Name, "node_id", node.ID, "rule", spec.ID, "hash", e.Hash)
+	}
+	if news && h.notify != nil {
+		lines := []string{notify.Untrusted(spec.ID, 128)}
+		if spec.Title != "" {
+			lines[0] += ": " + notify.Untrusted(spec.Title, 80)
+		}
+		if p.Note != "" {
+			lines = append(lines, notify.Untrusted(p.Note, 200))
+		}
+		h.notify.Notify(notify.Event{Kind: notify.RuleSource, Severity: notify.Info, Title: "The node " + node.Name + " sent a rule: it waits for you",
+			Lines: append(lines, "take or reject it: the dashboard's rules page, or tempeh ctl rule-hub")})
+	}
+	return answerOf(e), 0, nil
+}
+
+// Sent implements edge.RuleHub.
+func (h *ruleHub) Sent(node string) []rulesource.Answer {
+	out := []rulesource.Answer{}
+	for _, p := range h.inbox.Of(node) {
+		out = append(out, answerOf(p))
+	}
+	return out
+}
+
+func answerOf(p state.HubProposal) rulesource.Answer {
+	a := rulesource.Answer{Rule: p.Rule, Hash: p.Hash, State: p.State, At: p.At, Note: p.Why}
+	if !p.Decided.IsZero() {
+		a.At = p.Decided
+	}
+	return a
+}
 
 // Release implements edge.RuleHub.
 func (h *ruleHub) Release() *edge.HubRelease {

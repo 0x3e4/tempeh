@@ -2044,7 +2044,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 	d := &Diagnostics{}
 	// Rules read client.lookups.<id> for every service with a lookup.
 	engine.SetLookups(lookup.Defs(c.Services()))
-	rules, files, ferr, errs := c.policyRules()
+	rules, files, ferr, twins, errs := c.policyRules()
 	d.PolicyErrors = errs
 	d.Policies = len(rules)
 
@@ -2080,10 +2080,13 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 			r.Meta().Mode = m
 		}
 	}
+	all := len(rules)
+	rules, back := standBack(rules, twins)
+	d.Policies -= all - len(rules)
 	// Measured on the modes the rules run with.
 	d.PolicyWarnings = append(append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...), c.RoleWarnings()...)
 	rs := engine.NewRuleSet(rules, c.Thresholds.Thresholds)
-	rs.Files, rs.FilesErr = files, ferr
+	rs.Files, rs.FilesErr, rs.StoodBack = files, ferr, back
 	rs.Hosts = c.thresholdHosts
 	rs.FailClosed = !c.FailOpen
 	rs.SetExceptions(c.exceptions(rules, more, d))

@@ -5707,7 +5707,7 @@
     ban: tr("a ban was added on the dashboard or through the admin API"),
     reload_error: tr("rules or tempeh.yaml failed to load"),
     sigma_sync: tr("the Sigma sync brought new or changed rules"),
-    rule_source: tr("a source of subscribed rules brought new or changed ones, or a change waits for you"),
+    rule_source: tr("a source of subscribed rules brought new or changed ones, or a change, or a rule another of your tempehs sent, waits for you"),
     mcp: tr("an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"),
     anomaly: tr("traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"),
     login_unusual: tr("a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels"),
@@ -7193,6 +7193,73 @@
   // runs in shadow beside it until someone takes it (internal/rulesource).
   const NEXT = "@next";
   let joined = new Set(); // the names of the sources there are
+  // The hubs among them, and the rules of this tempeh's own that can go to one.
+  const sending = { hubs: [], ids: new Set(), rule: "", hash: "", asked: 0 };
+  function noteHubs(rep) {
+    sending.hubs = (rep.sources || []).filter((s) => s.hub && s.release).map((s) => s.name);
+    sending.ids = new Set(sending.hubs.length ? rep.sendable || [] : []);
+  }
+
+  // A rule as written, wrapped: nothing of it hides past the right edge.
+  const rulePre = (yaml) => el("pre", { class: "route-yaml route-yaml--wrap", translate: "no" }, yaml.trimEnd().split("\n").map((l) => clean(l) + "\n"));
+
+  // What would go to the hub, as the server reads it now. Sent is only the
+  // text that was on the screen: its hash goes along.
+  function sendRule(r) {
+    sending.rule = r.id;
+    $("send-hub").replaceChildren(...sending.hubs.map((h) => el("option", { value: h }, clean(h))));
+    $("send-hub-field").hidden = sending.hubs.length < 2;
+    $("send-note").value = "";
+    $("send-what").replaceChildren();
+    $("send-dialog").showModal();
+    showSending();
+  }
+
+  async function showSending() {
+    const hub = $("send-hub").value, id = sending.rule, asked = ++sending.asked;
+    sending.hash = "";
+    $("send-go").disabled = true;
+    $("send-error").textContent = "";
+    let p;
+    try {
+      p = await api("api/rule-sources/" + encodeURIComponent(hub) + "/send/" + encodeURIComponent(id));
+    } catch (err) {
+      if (asked === sending.asked) $("send-error").textContent = clean(err.message);
+      return;
+    }
+    if (asked !== sending.asked) return; // another hub, or rule, since
+    const code = (s) => el("code", { translate: "no" }, clean(s));
+    const list = (names) => names.flatMap((n, i) => i ? [", ", code(n)] : [code(n)]);
+    $("send-what").replaceChildren(...[
+      el("p", {}, trn("This goes to {url}, with your note and the token of this tempeh. Nothing else does. It runs nowhere else until someone takes it there.", { url: el("span", { class: "url-breaks", translate: "no" }, clean(p.url)) })),
+      rulePre(p.yaml),
+      p.own.length ? el("p", { class: "explain__flag" }, tr("It is not sent: it names what is this tempeh's own."), " ", list(p.own)) : null,
+      p.named.length ? el("p", { class: "meta" }, tr("It names:"), " ", list(p.named)) : null,
+      p.why ? el("p", { class: "explain__flag" }, clean(p.why)) : null,
+    ].filter(Boolean));
+    if (p.own.length || p.why) return;
+    sending.hash = p.hash;
+    $("send-go").disabled = false;
+  }
+
+  $("send-hub").addEventListener("change", showSending);
+  $("send-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!sending.hash) return;
+    const hub = $("send-hub").value, rule = sending.rule;
+    $("send-go").disabled = true;
+    $("send-error").textContent = "";
+    try {
+      await write("POST", "api/rule-sources/" + encodeURIComponent(hub) + "/send/" + encodeURIComponent(rule), JSON.stringify({ hash: sending.hash, note: $("send-note").value.trim() }));
+    } catch (err) {
+      $("send-error").textContent = clean(err.message); // a toast would be behind the dialog
+      $("send-go").disabled = false;
+      return;
+    }
+    $("send-dialog").close();
+    say(tr("Sent {rule} to {source}.", { rule: clean(rule), source: clean(hub) }));
+    refresh();
+  });
 
   function renderRuleSources(rep) {
     const may = allowed.admin && rep.writes;
@@ -7233,6 +7300,14 @@
       el("summary", {}, s.own.length === 1 ? tr("{n} rule of your own files runs instead", { n: fmt(1) }) : tr("{n} rules of your own files run instead", { n: fmt(s.own.length) })),
       el("ul", { class: "source-list" }, s.own.map((id) => el("li", {}, el("code", { translate: "no" }, clean(id)))))) : null;
 
+    // Rules sent to a hub, and what became of them there.
+    const fate = { waiting: () => mark("off", tr("waits there")), taken: () => mark("ok", tr("taken")), rejected: () => mark("warn", tr("rejected")), gone: () => mark("off", tr("not there")) };
+    const sent = (s) => (s.sent || []).length ? el("details", { class: "route-more" },
+      el("summary", {}, s.sent.length === 1 ? tr("{n} rule sent there", { n: fmt(1) }) : tr("{n} rules sent there", { n: fmt(s.sent.length) })),
+      el("ul", { class: "source-list" }, s.sent.map((r) => el("li", {}, el("code", { translate: "no" }, clean(r.rule)), " ", fate[r.state] ? fate[r.state]() : clean(r.state),
+        r.note ? [": ", clean(r.note)] : null,
+        r.runs ? [" ", tr("Yours still runs here, and the hub's does not count beside it. Delete yours to follow the hub's.")] : null)))) : null;
+
     const cols = 6;
     const rows = list.flatMap((s) => [
       el("tr", { key: s.name, class: "has-sub" },
@@ -7245,7 +7320,7 @@
           el("button", { type: "button", class: "link", onclick: () => doing(() => write("POST", at(s) + "/sync"), tr("Looked at {source}.", { source: title(s) })) }, tr("look now")),
           may ? sureButton(s.preset ? tr("turn off") : tr("remove"), () => doing(removal("source:" + s.name, at(s)), tr("The rules of {source} are out.", { source: title(s) })), "source:" + s.name) : null) : null)),
       el("tr", { key: s.name + ":more", class: "sub-row" }, el("td", { colspan: cols, class: "meta" },
-        s.error ? el("p", { class: "source-error" }, clean(s.error)) : null, more(s), refused(s), own(s)))])
+        s.error ? el("p", { class: "source-error" }, clean(s.error)) : null, more(s), refused(s), own(s), sent(s)))])
       .concat(offered.map((p) => el("tr", { key: p.name },
         el("td", {}, title({ preset: p.name }), el("span", { class: "fact__sub" }, el("span", { class: "url-breaks", translate: "no" }, clean(p.url)))),
         el("td", { class: "nowrap" }, mark("off", tr("off"))),
@@ -7346,9 +7421,11 @@
     $("hub-meta").textContent = !rep.on ? "" : nodes.length === 1 ? tr("{n} node", { n: fmt(1) }) : tr("{n} nodes", { n: fmt(nodes.length) });
     if (!rep.on) {
       $("hub").replaceChildren();
+      $("hub-waiting").replaceChildren();
       return;
     }
-    const put = (change, done) => doing(() => write("PUT", "api/rule-hub", JSON.stringify({ host: rep.host, name: rep.name, packs: rep.offers.every((o) => o.shared) ? [] : rep.offers.filter((o) => o.shared).map((o) => o.name), ...change })), done);
+    renderHubWaiting(rep.waiting || []);
+    const put = (change, done) => doing(() => write("PUT", "api/rule-hub", JSON.stringify({ host: rep.host, name: rep.name, inbox: rep.inbox, packs: rep.offers.every((o) => o.shared) ? [] : rep.offers.filter((o) => o.shared).map((o) => o.name), ...change })), done);
     const packs = rep.offers.length ? el("fieldset", { class: "source-packs" }, el("legend", { class: "field__label" }, tr("packs")),
       rep.offers.map((p) => el("label", { class: "check" },
         el("input", { type: "checkbox", checked: p.shared, disabled: !may, onchange: (ev) => {
@@ -7367,7 +7444,11 @@
       el("p", { class: "meta" }, el("span", { class: "url-breaks", translate: "no" }, clean(rep.url)),
         rep.created ? [" ", tr("published"), " ", el("time", { datetime: rep.created, title: stamp(rep.created) }, relative(rep.created))] : null,
         may ? [" ", sureButton(tr("turn off"), () => doing(() => write("DELETE", "api/rule-hub"), tr("Rules are shared no more.")), "hub:off")] : null),
-      el("div", { class: "source-set" }, packs),
+      el("div", { class: "source-set" }, packs,
+        el("fieldset", { class: "source-packs" }, el("legend", { class: "field__label" }, tr("from your other tempehs")),
+          el("label", { class: "check" }, el("input", { type: "checkbox", checked: rep.inbox, disabled: !may,
+            onchange: (ev) => put({ inbox: ev.target.checked }, ev.target.checked ? tr("Your other tempehs can send rules. They wait here until you take them.") : tr("No more rules are taken from your other tempehs.")) }),
+          el("span", {}, tr("take rules they send; each waits for you"))))),
       nodes.length ? el("div", { class: "table-wrap" }, el("table", { class: "compact" },
         el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("node")), el("th", { scope: "col" }, tr("state")), el("th", { scope: "col", class: "opt" }, tr("asked")),
           el("th", { scope: "col", class: "opt" }, tr("added")), el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("Actions"))))),
@@ -7380,6 +7461,39 @@
             tr("{node} gets no more rules. It keeps those it has.", { node: clean(n.name) })), "node:" + n.id) : null)))))) : null);
   }
 
+  // The rules the nodes sent: each as its node wrote it, or how it differs
+  // from the one here, and what whoever takes it should not miss.
+  function renderHubWaiting(all) {
+    const list = all.filter((v) => !isGone("sent:" + v.id));
+    if (!list.length) {
+      $("hub-waiting").replaceChildren();
+      return;
+    }
+    const asks = {
+      allow: tr("It lets requests through that other rules would stop."),
+      lowers: tr("It lowers the score, so other rules stop less."),
+      reports: tr("It reports clients to AbuseIPDB in your name."),
+    };
+    const decide = (v, take) => doing(() => write("POST", "api/rule-hub/inbox/" + encodeURIComponent(v.id), JSON.stringify({ hash: v.hash, take })).then(() => gone.set("sent:" + v.id, Date.now() + 60000)),
+      take ? tr("Took {rule}.", { rule: clean(v.rule) }) : tr("Rejected {rule}.", { rule: clean(v.rule) }));
+    const takes = (v) => !v.replaces ? tr("take it, in shadow") : v.mode ? tr("take it, in {mode}", { mode: shown("mode", v.mode) }) : tr("take it");
+    full($("hub-waiting"), el("h3", { class: "source-head" }, list.length === 1 ? tr("{n} rule from your other tempehs waits for you", { n: fmt(1) }) : tr("{n} rules from your other tempehs wait for you", { n: fmt(list.length) })),
+      el("ul", { class: "source-changes" }, list.map((v) => el("li", { key: v.id },
+        el("p", {}, clean(v.title || v.rule), " ", el("code", { class: "meta", translate: "no" }, clean(v.rule))),
+        el("p", { class: "meta" }, trn("From {node}, {time}.", { node: el("span", { translate: "no" }, clean(v.node)), time: el("time", { datetime: v.at, title: stamp(v.at) }, relative(v.at)) }),
+          v.replaces ? [" ", v.mode ? tr("It takes the place of the one here, which is in {mode}.", { mode: shown("mode", v.mode) }) : tr("It takes the place of the one here, which does not load.")] : null,
+          v.local ? [" ", tr("Taken, it runs here only: the pack added is not shared.")] : null),
+        v.note ? el("p", {}, tr("Its note: {note}", { note: clean(v.note) })) : null,
+        (v.asks || []).map((a) => asks[a] ? el("p", { class: "flag-note" }, asks[a]) : null),
+        v.why ? el("p", { class: "source-error" }, clean(v.why)) : null,
+        v.diff ? el("details", { class: "route-more" }, el("summary", {}, tr("what changes")), diffPre(v.diff.trimEnd(), true)) : null,
+        el("details", { class: "route-more" }, el("summary", {}, tr("the rule")), rulePre(v.yaml)),
+        allowed.admin ? el("p", { class: "acts" },
+          v.why ? null : (v.asks || []).length ? sureButton(takes(v), () => decide(v, true), "take:" + v.id)
+            : el("button", { type: "button", class: "btn", onclick: () => decide(v, true) }, takes(v)),
+          sureButton(tr("reject"), () => decide(v, false), "reject:" + v.id)) : null))));
+  }
+
   $("hub-form").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const host = $("hub-host").value.trim();
@@ -7390,7 +7504,7 @@
     }
     const offers = hubNow.offers || [];
     const packs = !hubNow.on || offers.every((o) => o.shared) ? [] : offers.filter((o) => o.shared).map((o) => o.name);
-    doing(() => write("PUT", "api/rule-hub", JSON.stringify({ host, name: hubNow.name || "", packs })), hubNow.on ? tr("Saved.") : tr("Rules are shared. Make a connection code for each of your other tempehs."));
+    doing(() => write("PUT", "api/rule-hub", JSON.stringify({ host, name: hubNow.name || "", inbox: !!hubNow.inbox, packs })), hubNow.on ? tr("Saved.") : tr("Rules are shared. Make a connection code for each of your other tempehs."));
   });
 
   $("hub-node-form").addEventListener("submit", (ev) => {
@@ -7449,10 +7563,11 @@
     const remove = (r) => {
       if (!allowed.admin) return null;
       const kind = ruling.added.has(r.id) ? "policies" : ruling.uploaded.has(r.id) ? "sigma" : "";
-      if (!kind) return null;
+      const send = sending.ids.has(r.id) ? el("button", { type: "button", class: "link", title: tr("Send this rule to the hub"), onclick: () => sendRule(r) }, tr("send")) : null;
+      if (!kind) return send ? el("span", { class: "acts" }, send) : null;
       const path = "api/" + kind + "/" + encodeURIComponent(r.id);
       return el("span", { class: "acts" },
-        el("button", { type: "button", class: "link", onclick: () => editRule(r) }, tr("edit")),
+        el("button", { type: "button", class: "link", onclick: () => editRule(r) }, tr("edit")), send,
         sureButton(tr("delete"), () => doing(removal("rule:" + r.id, path), tr("Deleted {rule}.", { rule: clean(r.id) })), "rule:" + r.id));
     };
     // What each rule in shadow would have done enforced this week
@@ -10165,8 +10280,8 @@
   }
 
   // A diff, line by line: what goes marked -, what comes +.
-  function diffPre(text) {
-    return el("pre", { class: "route-yaml backup__diff" }, String(text || "").split("\n").map((l) =>
+  function diffPre(text, wrap) {
+    return el("pre", { class: "route-yaml backup__diff" + (wrap ? " route-yaml--wrap" : "") }, String(text || "").split("\n").map((l) =>
       el("span", { class: l[0] === "+" ? "backup__add" : l[0] === "-" ? "backup__del" : l.startsWith("@@") ? "meta" : null }, clean(l) + "\n")));
   }
 
@@ -10438,6 +10553,7 @@
       ruling.all = (rules.value || []).filter((r) => !isGone("rule:" + r.id));
       ruling.added = new Map((added.status === "fulfilled" && added.value || []).map((p) => [p.id, p]));
       ruling.uploaded = new Set((uploaded.status === "fulfilled" && uploaded.value || []).map((s) => s.id));
+      if (sourceRep.status === "fulfilled" && sourceRep.value) noteHubs(sourceRep.value); // a rule's row has its way there
       renderRules();
       if (sourceRep.status === "fulfilled" && sourceRep.value) renderRuleSources(sourceRep.value);
       else if (sourceRep.status === "rejected") stale($("sources"), "api/rule-sources", sourceRep.reason);

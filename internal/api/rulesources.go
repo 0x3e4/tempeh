@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -29,6 +30,8 @@ type RuleSourcer interface {
 	// Decide takes the change of the rule running under id that waits, or
 	// keeps the rule. hash is the change's, as it was looked at.
 	Decide(src rulesource.Source, id, hash string, take bool) error
+	// Send sends a rule of this machine to a source that is a hub.
+	Send(ctx context.Context, src rulesource.Source, p rulesource.Proposal, by string) (rulesource.Sent, error)
 }
 
 // RuleSourceCheck is when a source was looked at.
@@ -52,6 +55,17 @@ type RuleSourceView struct {
 	Refused []rulesource.Refused  `json:"refused,omitempty"`
 	// Own are the rules a file of this machine has too: the file's run.
 	Own []string `json:"own,omitempty"`
+	// Hub: it is another tempeh, which may take rules from this one.
+	Hub  bool       `json:"hub,omitempty"`
+	Sent []RuleSent `json:"sent,omitempty"` // those sent there, by id
+}
+
+// RuleSent is a rule of this machine sent to a hub.
+type RuleSent struct {
+	Rule string `json:"rule"`
+	rulesource.Sent
+	// Runs: this machine's own is enforced, and the hub's stands back.
+	Runs bool `json:"runs,omitempty"`
 }
 
 // RuleChange is a change that waits.
@@ -71,9 +85,12 @@ type RuleSources struct {
 	Sources []RuleSourceView `json:"sources"`
 	// Presets are the sources built in that are not subscribed to.
 	Presets []RulePreset `json:"presets"`
-	Every   string       `json:"every,omitempty"`
-	Writes  bool         `json:"writes"` // changes go into tempeh.yaml
-	Why     string       `json:"why,omitempty"`
+	// Sendable are the rules of this machine that can go to a hub, when one
+	// is among the sources.
+	Sendable []string `json:"sendable,omitempty"`
+	Every    string   `json:"every,omitempty"`
+	Writes   bool     `json:"writes"` // changes go into tempeh.yaml
+	Why      string   `json:"why,omitempty"`
 }
 
 // RulePreset is a source built in.
@@ -92,6 +109,7 @@ func (a *API) ruleSources() RuleSources {
 	secrets := a.Secrets.Values()
 	origin := map[string]string{}
 	count := map[string]int{}
+	back := a.Edge.Engine.Rules().StoodBack
 	for _, r := range a.Edge.Engine.Rules().Rules {
 		m := r.Meta()
 		origin[m.ID] = m.Origin
@@ -102,6 +120,9 @@ func (a *API) ruleSources() RuleSources {
 	for _, src := range cfg.RuleSources.Sources {
 		v := RuleSourceView{Source: src, Offers: []rulesource.PackInfo{}, Changes: []RuleChange{}, Rules: count[src.Name],
 			Private: src.TokenFile != "" || state.RuleSourceToken(secrets, src.Name, src.URL) != ""}
+		if v.Hub = v.Private && src.InboxURL() != ""; v.Hub && rep.Sendable == nil {
+			rep.Sendable = rulesource.OwnRules(a.Edge.Engine.Rules().Files)
+		}
 		if src.Every > 0 {
 			v.Every = src.Every.String()
 		}
@@ -114,6 +135,10 @@ func (a *API) ruleSources() RuleSources {
 		}
 		if st != nil {
 			v.Release, v.Created, v.Refused, v.Offers = st.Sequence, st.Created, st.Refused, st.PackInfos(src)
+			for _, id := range slices.Sorted(maps.Keys(st.Sent)) {
+				_, runs := back[src.ID(id)]
+				v.Sent = append(v.Sent, RuleSent{Rule: id, Sent: st.Sent[id], Runs: runs})
+			}
 			for _, r := range st.Rules {
 				if id := src.ID(r.ID); src.Wants(r.Pack) && origin[id] == "" {
 					v.Own = append(v.Own, id)
@@ -121,7 +146,7 @@ func (a *API) ruleSources() RuleSources {
 			}
 			for _, c := range st.Changes {
 				id := src.ID(c.ID)
-				if !src.Wants(c.Pack) || slices.Contains(v.Own, id) {
+				if _, twin := back[id]; !src.Wants(c.Pack) || slices.Contains(v.Own, id) && !twin {
 					continue // the file's rule runs: nothing of it changes
 				}
 				ch := RuleChange{ID: id, Pack: c.Pack, Kind: c.Kind, Hash: c.Hash, Old: st.Text(src, id), New: c.YAML}

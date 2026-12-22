@@ -201,7 +201,7 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 | Bot rules (*Bots*) | `bots.categories.<category>` |
 | Rule modes | `rule_modes.<rule id>` |
 | Rule subscriptions (*Rules*, *Subscribed rules*) | `rule_sources.sources`; which changes were taken or kept, in `rule_sources.dir`; a hub's token with the secrets |
-| Rules shared with your other tempehs (*Rules*, *Rules you share*) | `rule_hub`; the nodes in `rule-hub-nodes.json` next to the bans, or Redis |
+| Rules shared with your other tempehs (*Rules*, *Rules you share*) | `rule_hub`; the nodes in `rule-hub-nodes.json` and the rules they sent in `rule-hub-inbox.json` next to the bans, or Redis |
 | Rule exceptions (*except here*) | `rule_exceptions.<rule id>` |
 | Score thresholds (*Rules*, *Thresholds*) | `thresholds.challenge`, `thresholds.tarpit`, `thresholds.block`; a host's own `thresholds.hosts.<host>` |
 | MCP endpoints (*mcp*) | `mcp.endpoints`, each where it stands ([more](mcp-servers.md#adding-and-changing-mcp-endpoints)) |

@@ -585,7 +585,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.URL.Path == rulesource.HubPath && s.RuleHub != nil && !auth && s.forRuleHub(r) && !(s.pq.required(stats.Host(r.Host)) && classicalTLS(r)) {
+	if (r.URL.Path == rulesource.HubPath || r.URL.Path == rulesource.InboxPath) && s.RuleHub != nil && !auth && s.forRuleHub(r) && !(s.pq.required(stats.Host(r.Host)) && classicalTLS(r)) {
 		s.serveRuleHub(w, r)
 		return
 	}

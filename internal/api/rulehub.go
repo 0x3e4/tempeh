@@ -25,6 +25,8 @@ type RuleHubber interface {
 	// Look publishes anew, soon, when something changed.
 	Look()
 	Nodes() *state.HubNodes
+	// Inbox are the rules the nodes sent.
+	Inbox() *state.HubInbox
 }
 
 // RuleHubRelease is what is published.
@@ -64,14 +66,18 @@ type RuleHubView struct {
 	// Offers are the packs there are to share.
 	Offers []RuleHubPack `json:"offers"`
 	Nodes  []RuleHubNode `json:"nodes"`
-	Writes bool          `json:"writes"` // changes go into tempeh.yaml
-	Why    string        `json:"why,omitempty"`
+	// Inbox: rules are taken from the nodes. Waiting are those that wait for
+	// someone to decide on them, also once no more are taken.
+	Inbox   bool          `json:"inbox"`
+	Waiting []RuleHubSent `json:"waiting"`
+	Writes  bool          `json:"writes"` // changes go into tempeh.yaml
+	Why     string        `json:"why,omitempty"`
 }
 
 func (a *API) ruleHub() RuleHubView {
 	cfg := a.Config()
 	hub := cfg.RuleHub
-	v := RuleHubView{On: hub.On(), Host: hub.Host, Name: hub.Name, Offers: []RuleHubPack{}, Nodes: []RuleHubNode{}}
+	v := RuleHubView{On: hub.On(), Host: hub.Host, Name: hub.Name, Offers: []RuleHubPack{}, Nodes: []RuleHubNode{}, Inbox: hub.Inbox}
 	packs, err := rulesource.HubPacks(a.Edge.Engine.Rules().Files, nil)
 	for _, p := range packs {
 		v.Offers = append(v.Offers, RuleHubPack{Name: p.Name, Rules: rulesource.PackRules(p), Shared: len(hub.Packs) == 0 || slices.Contains(hub.Packs, p.Name)})
@@ -92,6 +98,7 @@ func (a *API) ruleHub() RuleHubView {
 				Current: l.Release != 0 && l.Release == v.Number})
 		}
 	}
+	v.Waiting = a.hubWaiting()
 	if v.Packs == nil {
 		v.Packs = []RuleHubPack{}
 	}
@@ -139,7 +146,7 @@ func (a *API) setRuleHub(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "name the host the nodes ask, such as rules.example.com")
 		return
 	}
-	note(r, "host", hub.Host, "name", hub.Name, "packs", strings.Join(hub.Packs, ","))
+	note(r, "host", hub.Host, "name", hub.Name, "packs", strings.Join(hub.Packs, ","), "inbox", hub.Inbox)
 	if a.Config().State.BansFile == "" {
 		writeErr(w, http.StatusConflict, "set state.bans_file first: the hub's key and its nodes are kept next to it")
 		return
@@ -157,6 +164,9 @@ func (a *API) setRuleHub(w http.ResponseWriter, r *http.Request) {
 			packs[i] = p
 		}
 		item["packs"] = packs
+	}
+	if hub.Inbox {
+		item["inbox"] = true
 	}
 	if a.inFile(w, r, ConfigOp{Set: []string{"rule_hub"}, Value: item}) {
 		a.RuleHub.Look()
@@ -232,6 +242,10 @@ func (a *API) removeHubNode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if ok {
+			// What it sent goes with it; hubWaiting shows none of it meanwhile.
+			if err := a.RuleHub.Inbox().Forget(id); err != nil {
+				note(r, "err", err.Error())
+			}
 			a.getRuleHub(w, r)
 			return
 		}

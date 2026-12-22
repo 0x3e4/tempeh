@@ -528,6 +528,7 @@ policies:
 # rule_hub:
 #   host: rules.example.com        # where they reach it, over https
 #   packs: [shop]                  # none named: all
+#   inbox: true                    # take rules they send: each waits until you take it
 
 # Reload automatically when policy, Sigma or config files change (0: off).
 # Rules can also be reloaded with `tempeh ctl reload` or SIGHUP.

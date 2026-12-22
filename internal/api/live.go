@@ -128,7 +128,7 @@ func (a *API) gens() map[string]uint64 {
 	}
 	var hub uint64
 	if a.RuleHub != nil {
-		hub = a.RuleHub.Nodes().Gen()
+		hub = a.RuleHub.Nodes().Gen() + a.RuleHub.Inbox().Gen()
 	}
 	return map[string]uint64{
 		"bans": e.Bans.Gen(), "bypass": e.Bypass.Gen(), "blocklist": e.Blocklist.Gen(), "hosts": e.Hosts.Gen(),

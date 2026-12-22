@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -15,11 +16,24 @@ type testHub struct {
 	host  string
 	rel   *HubRelease
 	nodes *state.HubNodes
+	takes bool
+	sent  []string
 }
 
 func (h *testHub) Serves(host string) bool { return h.host != "" && host == h.host }
 func (h *testHub) Release() *HubRelease    { return h.rel }
 func (h *testHub) Nodes() *state.HubNodes  { return h.nodes }
+func (h *testHub) Takes() bool             { return h.takes }
+func (h *testHub) Take(n state.HubNode, p rulesource.Proposal) (rulesource.Answer, int, error) {
+	h.sent = append(h.sent, n.Name+": "+p.Rule+": "+p.Note)
+	if p.Rule == "bad" {
+		return rulesource.Answer{}, http.StatusUnprocessableEntity, errors.New("the rule does not read here")
+	}
+	return rulesource.Answer{Rule: "cart", State: rulesource.Waiting}, 0, nil
+}
+func (h *testHub) Sent(node string) []rulesource.Answer {
+	return []rulesource.Answer{{Rule: "of-" + node, State: rulesource.Taken}}
+}
 
 func TestRuleHub(t *testing.T) {
 	// The test's client is a proxy that ends TLS in front of tempeh.
@@ -135,5 +149,88 @@ func TestRuleHub(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
 		t.Errorf("a node that asks without end: %d", resp.StatusCode)
+	}
+}
+
+func TestRuleHubInbox(t *testing.T) {
+	h := newHarness(t, "trusted_proxies: [127.0.0.0/8, '::1/128']\n")
+	nodes, _ := state.NewHubNodes("", "")
+	n, token, err := nodes.Add("office", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := &testHub{host: "rules.example.com", nodes: nodes, takes: true}
+	h.srv.RuleHub = hub
+	ask := func(method, body string, edit func(*http.Request)) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, h.front.URL+rulesource.InboxPath, strings.NewReader(body))
+		req.Host = "rules.example.com"
+		req.Header.Set("X-Forwarded-Proto", "https")
+		req.Header.Set("X-Forwarded-For", "203.0.113.7")
+		req.Header.Set("Authorization", "Bearer "+token)
+		if edit != nil {
+			edit(req)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	const good = `{"rule":"id: cart","note":"seen on Sunday"}`
+	if resp, body := ask("POST", good, nil); resp.StatusCode != 200 || !strings.Contains(body, `"waiting"`) || !strings.Contains(body, `"cart"`) {
+		t.Errorf("a rule: %d %q", resp.StatusCode, body)
+	}
+	if len(hub.sent) != 1 || hub.sent[0] != "office: id: cart: seen on Sunday" {
+		t.Errorf("taken: %q", hub.sent)
+	}
+	if resp, body := ask("GET", "", nil); resp.StatusCode != 200 || !strings.Contains(body, "of-"+n.ID) || resp.Header.Get("Cache-Control") != "private, no-store" {
+		t.Errorf("what became of them: %d %q", resp.StatusCode, body)
+	}
+	for name, c := range map[string]struct {
+		method, body string
+		edit         func(*http.Request)
+		code         int
+	}{
+		"DELETE":        {"DELETE", "", nil, 405},
+		"plain http":    {"POST", good, func(r *http.Request) { r.Header.Set("X-Forwarded-Proto", "http") }, 403},
+		"no token":      {"POST", good, func(r *http.Request) { r.Header.Del("Authorization") }, 401},
+		"a wrong token": {"POST", good, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token+"x") }, 401},
+		"not JSON":      {"POST", "id: cart", nil, 400},
+		"more than one": {"POST", `{"rule":"id: cart","mode":"enforce"}`, nil, 400},
+		"too large":     {"POST", `{"rule":"` + strings.Repeat("x", rulesource.MaxProposalBody) + `"}`, nil, 400},
+		"refused":       {"POST", `{"rule":"bad"}`, nil, 422},
+	} {
+		sent := len(hub.sent)
+		resp, body := ask(c.method, c.body, c.edit)
+		if resp.StatusCode != c.code || c.code != 422 && len(hub.sent) != sent {
+			t.Errorf("%s: %d %q", name, resp.StatusCode, body)
+		}
+	}
+	if len(h.srv.Bans.List()) != 0 {
+		t.Error("someone was banned")
+	}
+
+	// Off, a node hears so, and nothing goes on to a site.
+	before := h.hits.Load()
+	hub.takes = false
+	if resp, _ := ask("POST", good, nil); resp.StatusCode != 404 {
+		t.Errorf("turned off: %d", resp.StatusCode)
+	}
+	hub.takes, hub.host = true, ""
+	if resp, _ := ask("POST", good, nil); resp.StatusCode != 404 || h.hits.Load() != before {
+		t.Errorf("the hub off: %d, %d requests reached the site", resp.StatusCode, h.hits.Load()-before)
+	}
+	hub.host = "rules.example.com"
+	for range maxHubSends {
+		ask("POST", good, nil)
+	}
+	if resp, _ := ask("POST", good, nil); resp.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("without end: %d", resp.StatusCode)
+	}
+	if resp, _ := ask("GET", "", nil); resp.StatusCode != 200 {
+		t.Errorf("asking still: %d", resp.StatusCode)
 	}
 }

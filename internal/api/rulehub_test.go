@@ -16,6 +16,7 @@ import (
 
 type fakeHub struct {
 	nodes *state.HubNodes
+	inbox *state.HubInbox
 	looks int
 	rel   RuleHubRelease
 }
@@ -26,6 +27,7 @@ func (f *fakeHub) Published() RuleHubRelease { return f.rel }
 func (f *fakeHub) Key() (string, error)      { return hubKeyText, nil }
 func (f *fakeHub) Look()                     { f.looks++ }
 func (f *fakeHub) Nodes() *state.HubNodes    { return f.nodes }
+func (f *fakeHub) Inbox() *state.HubInbox    { return f.inbox }
 
 // hubEnv is an API whose tempeh.yaml it may write, with a policy file of
 // its own and the bans in a file.
@@ -45,7 +47,8 @@ func hubEnv(t *testing.T) (*env, *fakeHub, string) {
 	}
 	e.a.Secrets, _ = state.NewSecrets("", nil)
 	nodes, _ := state.NewHubNodes("", "")
-	f := &fakeHub{nodes: nodes}
+	inbox, _ := state.NewHubInbox("")
+	f := &fakeHub{nodes: nodes, inbox: inbox}
 	e.a.RuleHub = f
 	return e, f, path
 }

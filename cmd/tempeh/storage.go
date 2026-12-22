@@ -74,6 +74,9 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 		if cfg.RuleHub.On() {
 			out = append(out, settings("The rules shared with other tempehs, and its nodes (hashes of their tokens)", []string{"rule_hub_nodes", "rule_hub_looks", "rules:hub"},
 				stateFile(cfg, "rule-hub-nodes.json"), stateFile(cfg, "rule-hub-looks.json"), stateFile(cfg, "rule-hub.json")))
+			if cfg.RuleHub.Inbox {
+				out = append(out, settings("The rules its nodes sent, until someone decides on them", []string{"rule_hub_inbox"}, stateFile(cfg, "rule-hub-inbox.json")))
+			}
 		}
 		if lookupsOn(cfg) {
 			gn := api.Storage{What: "The lookups' answers and the day's counts (GreyNoise, AbuseIPDB, ...)", Where: "memory", Note: "this worker's own, lost on restart"}

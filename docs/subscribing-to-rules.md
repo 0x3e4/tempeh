@@ -80,11 +80,12 @@ rule_hub:
   host: rules.example.com      # its name, with a port where it is not 443
   name: hub                    # what a node calls the source
   packs: [shop, added]         # none named: all, those to come too
+  inbox: true                  # take rules from the nodes; default false
 ```
 
 The host needs a certificate the nodes trust, on tempeh or on the proxy in
-front of it, and may be the name of a site: only
-`/.tempeh/rules/v1/release.json` on it is taken. `state.bans_file` must be
+front of it, and may be the name of a site: only two paths under
+`/.tempeh/rules/v1/` on it are taken. `state.bans_file` must be
 set, as the key and the nodes are kept next to it.
 
 ### What is shared
@@ -108,6 +109,55 @@ A node treats the hub as [any source](#what-a-subscription-may-change): new
 rules start in shadow, and changes to enforced ones wait. Tick *its rules
 run as published, at once* (`-trust full`) to steer the nodes from the hub
 alone. Their ids start with the source's name: `cart` runs as `hub.cart`.
+
+### Rules from the nodes
+
+An attack is often seen on one site first. A node can send a rule of its
+own up to the hub, where it waits until an admin takes it. Then it is a
+rule added on the hub like any, and reaches the others.
+
+Turn it on at the hub: *take rules they send* under *Rules you share*,
+`ctl rule-hub on -host … -inbox`, or `inbox: true`. On the node, *send*
+beside a rule shows what goes out, then sends it:
+
+```sh
+tempeh ctl rule-sources send hub cart                       # shows it, sends nothing
+tempeh ctl rule-sources send hub cart -note "seen on Sunday" -yes
+```
+
+| Sent | Not sent |
+| --- | --- |
+| the rule as its file has it, comments included | its hits, its exceptions, the mode it runs in here |
+| your note | anything about your visitors or your setup |
+
+A rule is not sent when it, or the note, names something of the node's own:
+a host it serves or another name of that domain, a host or address in its
+settings, or one of its secrets. Other hosts and addresses in it are listed
+for you to look at. Read the rule all the same: names without a dot (`app`),
+and those written as a pattern (`shop\.example\.(com|net)`), are not found.
+
+At the hub an admin sees the rule, or what it changes of the one there, and
+which node sent it. Rules that let requests through, lower the score or
+report clients say so and ask twice.
+
+```sh
+tempeh ctl rule-hub                                         # with those that wait
+tempeh ctl rule-hub show cart                               # ends with this version's ID
+tempeh ctl rule-hub take 54443d897eedcaea                   # or: reject … -note "too wide"
+```
+
+A new rule starts in shadow. One that replaces an added rule keeps that
+one's mode, so look at the change first; `-mode shadow` tries it out. A rule
+from a policy file on the hub cannot be replaced from outside.
+
+The node hears of the answer with its next look. While its own rule is
+enforced, the hub's copy stands back, so nothing counts twice. Delete yours
+to follow the hub's: without `trust: full` that one starts in shadow.
+
+Ten rules of a node can wait at once, 16 KB each and 32 levels deep. A new
+version takes the place of the one that waits. Take a node's token back, and
+what it sent goes too. The alert is
+[`rule_source`](alerts-apprise.md#what-is-sent).
 
 ### Tokens and the key
 
@@ -205,7 +255,8 @@ When a look fails, the rules there stay as they are, the page says why, and
 tempeh tries again after 15 minutes at the latest.
 
 The source sees the address your tempeh asks from, and `tempeh` as the
-user agent. Nothing about your setup or your visitors is sent.
+user agent. Nothing about your setup or your visitors is sent, and a rule
+of yours only when you [send it to your hub](#rules-from-the-nodes).
 
 With several workers one looks for all, through the directory they share or
 [Redis](several-hosts-redis.md#what-redis-shares). An answer given on one
