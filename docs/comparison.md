@@ -44,7 +44,7 @@ carries in its body is mostly not its subject.
 | **12. Trying rules safely** | Shadow mode per rule with a verdict, replay of recorded traffic | Simulation per scenario, replay of old logs | Detect mode per service | Audit mode; monitor mode for deny rules | Not documented | Detection-only mode, CRS sampling | Log action on Enterprise; simulator for single requests |
 | **13. Logins** | Credential stuffing across accounts, clients and swarms, unusual logins per account; for the endpoints you name, rules start in shadow | Brute-force scenarios for many apps; login rate limits | Bans after repeated 401/403 | Rate limits; optional login gate | Not documented | Not documented | Leaked passwords on all plans; account takeover with Bot Management |
 | **14. Waiting room, cache** | Both, for the hosts you choose | Neither documented | Cache | Waiting room | Neither documented | Not documented | Waiting room from Business; cache on all plans |
-| **15. Dashboard** | Built in, in five languages; off by default | Cloud Console; the local one was removed | Self-hosted web UI, optional | Built in, self-hosted | None documented; Prometheus metrics | None in the project | Cloud |
+| **15. Dashboard** | Built in, in five languages; off by default | Cloud Console only; the local one is deprecated | Self-hosted web UI, optional | Built in, self-hosted | None documented; Prometheus metrics | None in the project | Cloud |
 | **16. MCP server** | Built in, with OAuth; off by default | Official, writes and tests rules | Official, can change the configuration | Official, read-only, one tool | Not documented | None found | Official, for the whole API |
 | **17. HTTP/3** | Yes, off by default | The web server's job | Yes, on by default | No | Not documented | The host proxy's job | Yes |
 | **18. Started, GitHub stars** | October 2026, new | 2020, about 16,200 | 2019, about 11,400 | 2023, about 23,700 | 2025, about 25,100 | 2020, about 4,100 (CRS 3,400) | 2010 |
@@ -52,6 +52,22 @@ carries in its body is mostly not its subject.
 
 *Started* is the year the repository was created, for Cloudflare its launch,
 for tempeh its first release. Stars are of 2026-12-22.
+
+## What is free and what is paid
+
+| | Free | Paid only |
+| --- | --- | --- |
+| **tempeh** | Everything | Nothing |
+| **CrowdSec** | Engine, bouncers, WAF, Hub. Console: 500 alerts a month, kept 2 months. Community blocklist: 15,000 addresses if you regularly send signals from unmodified Hub scenarios, otherwise 3,000 | Up to 60,000 addresses without contributing, higher Console quotas and up to a year of alerts, Platinum blocklists (from $1,900 a month), support |
+| **BunkerWeb** | Proxy, ModSecurity with CRS, antibot, web UI | OpenID Connect, SAML and LDAP, load balancer, custom pages, Prometheus exporter, reporting, anti-DDoS (PRO, from €49 a month) |
+| **SafeLine** | Detection, challenge, rate limits, waiting room, for 10 apps | Geo-blocking, log export, Discord and Telegram messages (Lite); load balancing, own blocking pages, several users, ARM (Pro, $100 a month) |
+| **Anubis** | The whole filter | Own branding (BotStopper, from $50 a month) |
+| **Coraza + CRS** | Everything | Nothing |
+| **Cloudflare** | Proxy, DDoS protection, 5 custom rules, a small managed rule set | CRS and full managed rules (Pro), waiting room (Business), bot score, JA3 and JA4, log action (Enterprise) |
+
+CrowdSec's Console exists only as CrowdSec's cloud service. The dashboard
+that ran on your own host is deprecated since version 1.7.0; Prometheus with
+Grafana remains. The engine itself works without the Console.
 
 ## Where the others are ahead
 
@@ -130,7 +146,7 @@ Read on 2026-12-22.
 - **Row 11:** [community blocklist](https://docs.crowdsec.net/docs/central_api/community_blocklist), [raw IP list](https://docs.crowdsec.net/u/integrations/rawiplist)
 - **Row 12:** [simulation](https://docs.crowdsec.net/docs/log_processor/scenarios/simulation), [replay](https://docs.crowdsec.net/u/user_guides/replay_mode)
 - **Row 13:** [scenarios in the Hub](https://github.com/crowdsecurity/hub/tree/master/scenarios), [rate limits](https://docs.crowdsec.net/docs/appsec/rate_limiting)
-- **Row 15:** [Console quotas](https://docs.crowdsec.net/u/console/alerts/quotas), [end of the local dashboard](https://docs.crowdsec.net/blog/cscli_dashboard_deprecation/)
+- **Row 15:** [Console quotas](https://docs.crowdsec.net/u/console/alerts/quotas), [the local dashboard's deprecation](https://docs.crowdsec.net/blog/cscli_dashboard_deprecation/)
 - **Row 16:** [crowdsec-local-mcp](https://github.com/crowdsecurity/crowdsec-local-mcp)
 - **Row 17:** [WAF](https://docs.crowdsec.net/docs/appsec/intro) (the web server takes the requests)
 - **Row 18:** [repository](https://github.com/crowdsecurity/crowdsec)
@@ -249,6 +265,17 @@ Read on 2026-12-22.
 - **Row 17:** [HTTP/3](https://developers.cloudflare.com/speed/optimization/protocol/http3/)
 - **Row 18:** [company history](https://www.cloudflare.com/our-story/)
 - **Row 19:** [plans](https://www.cloudflare.com/plans/), [support](https://developers.cloudflare.com/support/contacting-cloudflare-support/)
+
+</details>
+
+<details>
+<summary><strong>Free and paid</strong></summary>
+
+- **CrowdSec:** [community blocklist](https://docs.crowdsec.net/docs/central_api/community_blocklist), [Console quotas](https://docs.crowdsec.net/u/console/alerts/quotas), [pricing](https://www.crowdsec.net/pricing), [the local dashboard](https://docs.crowdsec.net/blog/cscli_dashboard_deprecation/)
+- **BunkerWeb:** [features](https://docs.bunkerweb.io/1.6.20/features/) (PRO ones are marked), [PRO](https://panel.bunkerweb.io/store/bunkerweb-pro)
+- **SafeLine:** [plans](https://docs.waf.chaitin.com/en/License/Plan), [prices](https://cyberserval.tech/landing/safeline)
+- **Anubis:** [BotStopper](https://anubis.techaro.lol/docs/admin/botstopper)
+- **Cloudflare:** [custom rules](https://developers.cloudflare.com/waf/custom-rules/), [managed rules](https://developers.cloudflare.com/waf/managed-rules/), and rows 4, 5, 12 and 14 above
 
 </details>
 

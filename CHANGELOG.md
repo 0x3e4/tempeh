@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- [How tempeh compares](docs/comparison.md): tempeh next to CrowdSec, BunkerWeb, SafeLine, Anubis, Coraza with the OWASP CRS, and Cloudflare, with a source for every value and what the others do better.
+- [How tempeh compares](docs/comparison.md): tempeh next to CrowdSec, BunkerWeb, SafeLine, Anubis, Coraza with the OWASP CRS, and Cloudflare, with a source for every value, what is free and what is paid, and what the others do better.
 
 ### Changed
 

@@ -217,10 +217,13 @@ These tools solve different problems. CrowdSec reads logs and shares what it lea
 | Trying rules safely | Shadow mode, traffic replay | Simulation, log replay | Detect mode | Audit mode | Not documented | Detection only | Simulator; log action (Enterprise) |
 | Logins | Stuffing across accounts, unusual logins | Brute-force scenarios | Bans after 401/403 | Rate limits, login gate | Not documented | Not documented | Leaked passwords |
 | Waiting room / cache | Yes / yes | Not documented | Not documented / yes | Yes / not documented | Not documented | Not documented | Business / yes |
-| Dashboard | Built in | Cloud Console | Self-hosted, optional | Built in | None documented | None | Cloud |
+| Dashboard | Built in | Cloud Console only | Self-hosted, optional | Built in | None documented | None | Cloud |
 | MCP server | Built in | Official, for writing rules | Official | Official, read-only | Not documented | None found | Official |
+| Only in paid plans | Nothing | Full blocklist, more than 500 alerts a month | Single sign-on, load balancer, metrics export | Geo-blocking, log export, load balancer | Own branding | Nothing | CRS, waiting room, bot score, JA4 |
 | Started | 2026 | 2020 | 2019 | 2023 | 2025 | 2020 | 2010 |
 | Commercial support | None | Yes | With PRO | Paid plans | Paid plans | None found | Paid plans |
+
+What is free and what is paid, with the limits, is in [a table of its own](docs/comparison.md#what-is-free-and-what-is-paid).
 
 Where the others are ahead: the OWASP CRS and SafeLine's engine find SQL injection, XSS and the like in bodies, which tempeh doesn't try. CrowdSec has a community's threat intelligence and covers SSH, mail and databases too. Cloudflare absorbs floods that would fill your uplink. All of them have been in production for longer, and most sell support. tempeh is a young solo project.
 
