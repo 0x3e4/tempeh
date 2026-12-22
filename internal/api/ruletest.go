@@ -160,6 +160,10 @@ func (a *API) ruleSource(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, id+" has no file: it is built in")
 		return
 	}
+	if src := a.subscribedText(meta); src != "" {
+		writeJSON(w, http.StatusOK, RuleSource{ID: id, Kind: meta.Source, File: meta.Origin, Source: src})
+		return
+	}
 	f, err := os.Open(meta.File)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "its file is gone: "+filepath.Base(meta.File))

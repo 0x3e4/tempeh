@@ -44,6 +44,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/pagescripts"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/room"
+	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/verify"
@@ -475,7 +476,17 @@ type Config struct {
 	// PoliciesDir holds the CEL rules added at runtime. It must be writable.
 	// Default: policies next to state.bans_file.
 	PoliciesDir string `yaml:"policies_dir"`
-	Sigma       struct {
+	// RuleSources are the places tempeh takes policy rules from by itself
+	// (docs "Subscribing to rules"): each publishes one signed file, which
+	// a worker looks at every Every. What a source brought is kept in Dir,
+	// which must be writable. Default: rule-sources next to
+	// state.bans_file. Applied on reload.
+	RuleSources struct {
+		Every   time.Duration       `yaml:"every"`
+		Dir     string              `yaml:"dir"`
+		Sources []rulesource.Source `yaml:"sources"`
+	} `yaml:"rule_sources"`
+	Sigma struct {
 		Paths []string `yaml:"paths"`
 		// CustomDir holds rules uploaded through the admin API. It must be
 		// writable (in Docker: inside the /data volume).
@@ -1084,6 +1095,7 @@ func Default() *Config {
 	c.State.OffenderBans.PerMinute = 60
 	c.Audit.MaxSizeMB = 50
 	c.WriteConfig = "auto"
+	c.RuleSources.Every = 6 * time.Hour
 	c.Backup.Daily, c.Backup.Keep = true, 14
 	c.AgentCanary.Enabled, c.AgentCanary.Ban = true, time.Hour
 	c.Events = events.Options{Ring: 10000, MaxSizeMB: 100, SampleAllowed: 1,
@@ -1105,7 +1117,7 @@ func Default() *Config {
 	c.Kernel.MaxEntries = 100_000
 	c.Kernel.IncludeBans = true
 	c.Kernel.NeverEscalate = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"}
-	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync, notify.MCP, notify.Anomaly}
+	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync, notify.RuleSource, notify.MCP, notify.Anomaly}
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
@@ -1434,6 +1446,9 @@ func Load(path string) (*Config, error) {
 	if err := checkLookups(c.Lookups, reg); err != nil {
 		return nil, err
 	}
+	if err := c.checkRuleSources(); err != nil {
+		return nil, err
+	}
 	names := map[string]bool{}
 	for i := range c.Feeds.Lists {
 		if err := ResolveFeed(&c.Feeds.Lists[i], reg); err != nil {
@@ -1544,9 +1559,9 @@ func Load(path string) (*Config, error) {
 	}
 	for _, e := range c.Notify.Events {
 		switch e {
-		case notify.Escalation, notify.AttackStart, notify.Bypass, notify.Ban, notify.ReloadError, notify.SigmaSync, notify.MCP, notify.Anomaly:
+		case notify.Escalation, notify.AttackStart, notify.Bypass, notify.Ban, notify.ReloadError, notify.SigmaSync, notify.RuleSource, notify.MCP, notify.Anomaly:
 		default:
-			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, bypass, ban, reload_error, sigma_sync, mcp, anomaly)", e)
+			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, bypass, ban, reload_error, sigma_sync, rule_source, mcp, anomaly)", e)
 		}
 	}
 	if _, err := logship.ParseLevel(c.Logging.Level); err != nil {
@@ -2011,7 +2026,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 	d := &Diagnostics{}
 	// Rules read client.lookups.<id> for every service with a lookup.
 	engine.SetLookups(lookup.Defs(c.Services()))
-	rules, errs := policy.LoadPaths(c.policyPaths())
+	rules, errs := c.policyRules()
 	d.PolicyErrors = errs
 	d.Policies = len(rules)
 
@@ -2037,6 +2052,9 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 	// rule_modes in tempeh.yaml, then the overrides kept in the data
 	// directory (or Redis), which were made before tempeh wrote its file.
 	for _, r := range rules {
+		if rulesource.IsNext(r.Meta().ID) {
+			continue // a version that waits decides nothing until it is taken
+		}
 		if m, ok := c.RuleModes[r.Meta().ID]; ok {
 			r.Meta().Mode = m
 		}
@@ -2088,7 +2106,7 @@ func (c *Config) WatchedFiles(configPath string) []string {
 	if c.Sigma.Sync.Dir != "" {
 		files = append(files, filepath.Join(c.Sigma.Sync.Dir, SyncedSigmaPointer))
 	}
-	return files
+	return append(files, c.RuleSourceFiles()...)
 }
 
 // Signature summarizes names, sizes and modification times of files, so a
@@ -2221,6 +2239,13 @@ func (c *Config) exceptions(rules []engine.Rule, more []state.RuleException, d *
 	// Those made on the dashboard where tempeh.yaml is not written.
 	for _, e := range more {
 		add(e.Rule, "the exception of "+e.Rule+" made on the dashboard", engine.Exception{When: e.When, Note: e.Note, From: engine.FromDashboard, By: e.By, Added: e.Added})
+	}
+	// The new version of a subscribed rule watches with the exceptions it
+	// would have once taken.
+	for id, p := range phase {
+		if base := rulesource.BaseID(id); base != id && p == phase[base] && len(out[base]) > 0 {
+			out[id] = out[base]
+		}
 	}
 	return out
 }

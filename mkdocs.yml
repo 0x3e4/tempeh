@@ -87,6 +87,7 @@ nav:
   - Detection:
       - how-a-decision-is-made.md
       - policies-cel.md
+      - subscribing-to-rules.md
       - sigma-rules.md
       - request-bodies.md
       - client-signals.md

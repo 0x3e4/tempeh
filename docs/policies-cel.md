@@ -25,6 +25,9 @@ rules:
     score: 10
 ```
 
+tempeh's own rules, and those others publish, can be kept up to date
+between images: [Subscribing to rules](subscribing-to-rules.md#subscribing-to-rules).
+
 ## Policy rule keys
 
 | Key | What it does | Default |

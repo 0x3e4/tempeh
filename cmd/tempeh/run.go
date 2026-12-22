@@ -52,6 +52,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/rollout"
 	"github.com/0x3e4/tempeh/internal/room"
+	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/sitestyle"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -837,6 +838,13 @@ func cmdRun(args []string) error {
 		admin.SigmaStore = cl.Set("sigma:custom")
 	}
 	go syncer.run(ctx)
+	sources := &sourceSyncer{cfg: current.Load, rules: eng.Rules, reload: admin.Reload, notify: srv.Notifier, log: log,
+		client: rulesource.Client(), cl: cl}
+	admin.RuleSources = sources
+	go sources.run(ctx)
+	if list := cfg.RuleSources.Sources; len(list) > 0 {
+		log.Info("rule sources", "sources", sourceNames(list), "every", cfg.RuleSources.Every.String(), "dir", cfg.RuleSourcesDir())
+	}
 	// The CDN lists a worker refreshes (proxy_lists): the last good ones
 	// count until the first download.
 	if err := srv.CDN.Load(); err != nil {
@@ -907,6 +915,7 @@ func cmdRun(args []string) error {
 	if cl != nil {
 		mirror := &sigmaMirror{set: cl.Set("sigma:custom")}
 		policies := &sigmaMirror{set: cl.Set("policy:custom")}
+		brought := &sigmaMirror{set: cl.Set(sourceSetName).Within(sourceTimeout), ext: rulesource.StateFile("", "")}
 		follower := &sigmaFollower{set: cl.Set(sigmaSetName).Within(sigmaSetTimeout)}
 		more = func(report func(string, error)) bool {
 			reload := false
@@ -923,6 +932,11 @@ func cmdRun(args []string) error {
 			changed, err := policies.sync(current.Load().CustomPolicies())
 			report("added rules not mirrored", err)
 			reload = reload || changed
+			if cfg := current.Load(); len(cfg.RuleSources.Sources) > 0 {
+				changed, err = brought.sync(cfg.RuleSourcesDir())
+				report("rules of the sources not mirrored", err)
+				reload = reload || changed
+			}
 			report("synced sigma rules not mirrored", follower.sync(current.Load(), log))
 			return reload
 		}
@@ -1295,7 +1309,8 @@ func watchGeo(ctx context.Context, db *geo.DB, log *slog.Logger) {
 	}
 }
 
-// sharedSigma summarizes the Sigma rules workers change for each other:
+// sharedSigma summarizes the rules workers change for each other, those of
+// the rule sources and the Sigma rules:
 // the ones uploaded through the admin API and the synced SigmaHQ set.
 func sharedSigma(cfg *config.Config) string {
 	var files []string
@@ -1305,7 +1320,7 @@ func sharedSigma(cfg *config.Config) string {
 	if cfg.Sigma.Sync.Dir != "" {
 		files = append(files, filepath.Join(cfg.Sigma.Sync.Dir, config.SyncedSigmaPointer))
 	}
-	return config.Signature(files)
+	return config.Signature(append(files, cfg.RuleSourceFiles()...))
 }
 
 // syncShared picks up what other workers sharing the data directory

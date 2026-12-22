@@ -66,10 +66,12 @@ const (
 
 // Meta describes a rule independent of where it came from.
 type Meta struct {
-	ID     string   `json:"id"`
-	Title  string   `json:"title,omitempty"`
-	Source string   `json:"source"` // "policy" or "sigma"
-	File   string   `json:"file,omitempty"`
+	ID     string `json:"id"`
+	Title  string `json:"title,omitempty"`
+	Source string `json:"source"` // "policy" or "sigma"
+	File   string `json:"file,omitempty"`
+	// Origin is the source a rule was subscribed from (rule_sources).
+	Origin string   `json:"origin,omitempty"`
 	Level  string   `json:"level,omitempty"`
 	Tags   []string `json:"tags,omitempty"`
 	Action Action   `json:"action"`

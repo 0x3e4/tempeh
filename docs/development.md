@@ -2,7 +2,7 @@
 
 ```sh
 go test -race ./...                           # unit and integration tests
-TEMPEH_TEST_REDIS=redis://localhost:6379 go test ./internal/cluster/   # against Redis or Valkey
+TEMPEH_TEST_REDIS=redis://localhost:6379 go test ./internal/cluster/ ./cmd/tempeh/   # against Redis or Valkey
 go run ./cmd/tempeh run -config deploy/tempeh.local.yaml
 make sigma-sync && make bench                 # evaluation cost with all rules
 scripts/fuzz.sh                               # every fuzz target, 30s each (FUZZTIME=10m for longer)
@@ -21,6 +21,13 @@ run only when asked:
 rules, evaluation takes about 100 µs per request on one core
 (`make bench`). The Aho–Corasick prefilter of the Sigma rules took about
 30% off it; most of what is left is the CEL policies.
+
+## Publishing the rules
+
+`rules/release.json` is what [subscribers](subscribing-to-rules.md#subscribing-to-rules)
+get, from the main branch. After a change in `policies/`, whoever holds the
+signing key runs `scripts/sign-rules.sh KEYFILE` and commits the file; until
+then the change comes with the next image only.
 
 ## Dashboard texts
 

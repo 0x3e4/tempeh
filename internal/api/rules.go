@@ -19,6 +19,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/policy"
+	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/sigma"
 	"github.com/0x3e4/tempeh/internal/state"
 	"github.com/0x3e4/tempeh/internal/stats"
@@ -49,6 +50,10 @@ func (a *API) setRuleMode(w http.ResponseWriter, r *http.Request) {
 	note(r, "rule", id, "mode", req.Mode)
 	if _, ok := a.findRule(id); !ok && req.Mode != "" {
 		writeErr(w, http.StatusNotFound, "no loaded rule with id "+id)
+		return
+	}
+	if rulesource.IsNext(id) {
+		writeErr(w, http.StatusConflict, "this is the new version of a subscribed rule, which waits: take it, then set its mode")
 		return
 	}
 	if req.Mode != "" && req.Mode != string(engine.ModeEnforce) && req.Mode != string(engine.ModeShadow) && req.Mode != string(engine.ModeOff) {

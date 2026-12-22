@@ -365,8 +365,12 @@ func sameName(n string) func(*yaml.Node) bool {
 		}
 		// A list by preset without a name of its own is named after the
 		// preset's list (abusech/threatfox is threatfox).
+		// A rule source by preset is named as the preset.
 		_, list, ok := strings.Cut(preset, "/")
-		return ok && list == n
+		if !ok {
+			list = preset
+		}
+		return list != "" && list == n
 	}
 }
 

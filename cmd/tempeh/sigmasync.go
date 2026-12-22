@@ -109,22 +109,7 @@ func (s *sigmaSyncer) writeState(dir string, data []byte) error {
 // lock keeps the other workers from syncing at the same time, waiting up
 // to wait for one that is.
 func (s *sigmaSyncer) lock(dir string, wait time.Duration) (func(), error) {
-	if s.cl == nil {
-		return flock.TryLock(filepath.Join(dir, ".lock"), wait)
-	}
-	deadline := time.Now().Add(wait)
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		unlock, err := s.cl.Lock(ctx, "sigma-sync", 15*time.Minute)
-		cancel()
-		if !errors.Is(err, cluster.ErrLocked) {
-			return unlock, err
-		}
-		if time.Now().After(deadline) {
-			return nil, flock.ErrLocked
-		}
-		time.Sleep(time.Second)
-	}
+	return workerLock(s.cl, "sigma-sync", dir, wait)
 }
 
 // Sync implements api.SigmaSyncer: a check now, whenever the last was.

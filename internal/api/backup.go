@@ -48,6 +48,7 @@ var localPaths = [][]string{
 	{"dashboard", "listen"}, {"dashboard", "docs_dir"}, {"dashboard", "mcp", "listen"},
 	{"feeds", "dir"}, {"integrations", "dir"}, {"challenge", "key_file"}, {"stats", "history_dir"},
 	{"sigma", "paths"}, {"sigma", "custom_dir"}, {"sigma", "sync", "dir"},
+	{"rule_sources", "dir"},
 }
 
 // The rules added on the dashboard or through the API are two sections of

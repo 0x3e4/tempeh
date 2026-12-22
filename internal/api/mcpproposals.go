@@ -21,6 +21,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/report"
+	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/state"
 	"gopkg.in/yaml.v3"
 )
@@ -64,7 +65,10 @@ var proposalKinds = map[string]proposalKind{
 			st, ok := rules[id]
 			return string(st.Mode), ok
 		},
-		valid: func(_ *API, _, v string) error {
+		valid: func(_ *API, id, v string) error {
+			if rulesource.IsNext(id) {
+				return errors.New("this is the new version of a subscribed rule, which waits: a person takes it on the dashboard")
+			}
 			if v == string(engine.ModeEnforce) || v == string(engine.ModeShadow) || v == string(engine.ModeOff) {
 				return nil
 			}

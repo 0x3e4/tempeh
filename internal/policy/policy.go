@@ -238,7 +238,10 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 
 // LoadPaths loads every .yml/.yaml file in the given files or directories.
 // Errors are collected per rule so one broken rule does not hide the rest.
-func LoadPaths(paths []string) ([]engine.Rule, []error) {
+func LoadPaths(paths []string) ([]engine.Rule, []error) { return LoadPathsExcept(paths, nil) }
+
+// LoadPathsExcept is LoadPaths without the files skip names (nil: none).
+func LoadPathsExcept(paths []string, skip func(file string, data []byte) bool) ([]engine.Rule, []error) {
 	var rules []engine.Rule
 	var errs []error
 	seen := map[string]string{}
@@ -246,6 +249,9 @@ func LoadPaths(paths []string) ([]engine.Rule, []error) {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			errs = append(errs, err)
+			continue
+		}
+		if skip != nil && skip(file, data) {
 			continue
 		}
 		var f File

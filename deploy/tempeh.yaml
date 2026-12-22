@@ -509,6 +509,19 @@ bots:
 policies:
   - /etc/tempeh/policies
 
+# Rules that come by themselves: tempeh's own between images, and those
+# others publish as a signed file. New ones start in shadow, and a change to
+# a rule you enforce waits until you take it, under Rules on the dashboard
+# or with `tempeh ctl rule-sources`. Off without a source.
+# rule_sources:
+#   every: 6h                      # 0s: only when asked
+#   sources:
+#     - preset: tempeh
+#     - name: team                 # its rules run as team.<id>
+#       url: https://rules.example.com/release.json
+#       key: "ed25519:..."         # the publisher's
+#       trust: review              # full: as published, at once
+
 # Reload automatically when policy, Sigma or config files change (0: off).
 # Rules can also be reloaded with `tempeh ctl reload` or SIGHUP.
 watch_rules: 10s
@@ -899,7 +912,7 @@ notify:
   key: ""                    # use a saved apprise-api configuration (POST /notify/<key>)
   tag: ""                    # with a key: only destinations with this tag
   urls: []                   # stateless alternative: Apprise URLs, or TEMPEH_APPRISE_URLS
-  events: [escalation, attack, bypass, reload_error, sigma_sync, mcp, anomaly]   # also: ban
+  events: [escalation, attack, bypass, reload_error, sigma_sync, rule_source, mcp, anomaly]   # also: ban
   batch: 30s                 # one message per window, however many events
   attack_blocks_per_min: 300 # "attack started" above this; "ended" after 5 quiet minutes
 

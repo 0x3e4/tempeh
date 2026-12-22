@@ -1,0 +1,101 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/policy"
+	"github.com/0x3e4/tempeh/internal/rulesource"
+)
+
+// checkRuleSources checks rule_sources and fills in what presets bring.
+func (c *Config) checkRuleSources() error {
+	names := map[string]bool{}
+	for i := range c.RuleSources.Sources {
+		s := &c.RuleSources.Sources[i]
+		if err := s.Resolve(); err != nil {
+			return err
+		}
+		if names[s.Name] {
+			return fmt.Errorf("rule_sources: %s is listed twice", s.Name)
+		}
+		names[s.Name] = true
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	if c.RuleSources.Every != 0 && c.RuleSources.Every < 10*time.Minute {
+		return errors.New("rule_sources.every must be at least 10m, or 0s to look only when asked")
+	}
+	if c.RuleSourcesDir() == "" {
+		return errors.New("rule_sources.dir must be set: a writable directory, as there is no state.bans_file to keep it next to")
+	}
+	return nil
+}
+
+// RuleSourcesDir is where what the rule sources brought is kept.
+func (c *Config) RuleSourcesDir() string {
+	if c.RuleSources.Dir != "" || c.State.BansFile == "" {
+		return c.RuleSources.Dir
+	}
+	return filepath.Join(filepath.Dir(c.State.BansFile), "rule-sources")
+}
+
+// RuleSourceFiles are the files that hold it.
+func (c *Config) RuleSourceFiles() []string {
+	var out []string
+	for _, s := range c.RuleSources.Sources {
+		out = append(out, rulesource.StateFile(c.RuleSourcesDir(), s.Name))
+	}
+	return out
+}
+
+// PolicyFiles are the policy files of this machine: those of policies and
+// the rules added at runtime.
+func (c *Config) PolicyFiles() []string {
+	files, _ := policy.Expand(c.policyPaths())
+	return files
+}
+
+// policyRules loads the policy files and what the rule sources brought. A
+// file that is one of a source's own, unchanged, is left out: the source's
+// rules stand in for it. Otherwise a file's rule wins over one of the same
+// id from a source.
+func (c *Config) policyRules() ([]engine.Rule, []error) {
+	type brought struct {
+		src rulesource.Source
+		st  *rulesource.State
+	}
+	var from []brought
+	var errs []error
+	for _, s := range c.RuleSources.Sources {
+		st, err := rulesource.ReadState(c.RuleSourcesDir(), s.Name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("rule_sources: %s: %w", s.Name, err))
+		} else if st != nil {
+			from = append(from, brought{s, st})
+		}
+	}
+	files, ferrs := policy.LoadPathsExcept(c.policyPaths(), func(file string, data []byte) bool {
+		for _, b := range from {
+			if b.st.CopyOf(b.src, file, data) {
+				return true
+			}
+		}
+		return false
+	})
+	errs = append(errs, ferrs...)
+	ids := make(map[string]bool, len(files))
+	for _, r := range files {
+		ids[r.Meta().ID] = true
+	}
+	var rules []engine.Rule
+	for _, b := range from {
+		got, gerrs := b.st.Load(b.src, rulesource.StateFile(c.RuleSourcesDir(), b.src.Name), func(id string) bool { return ids[id] })
+		rules, errs = append(rules, got...), append(errs, gerrs...)
+	}
+	return append(rules, files...), errs
+}

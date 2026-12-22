@@ -1,0 +1,354 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/0x3e4/tempeh/internal/confedit"
+	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/rulesource"
+)
+
+// Subscribed rules (rule_sources): where they come from, what each source
+// brought, and the changes to enforced rules that wait for someone to take
+// them. A source added, changed or removed here goes into tempeh.yaml, as
+// address lists do.
+
+// RuleSourcer takes the rules of the sources.
+type RuleSourcer interface {
+	// Checked is the last look at a source, by any worker.
+	Checked(src rulesource.Source) RuleSourceCheck
+	// Sync looks at a source now.
+	Sync(ctx context.Context, src rulesource.Source) (*rulesource.Diff, error)
+	// Decide takes the change of the rule running under id that waits, or
+	// keeps the rule. hash is the change's, as it was looked at.
+	Decide(src rulesource.Source, id, hash string, take bool) error
+}
+
+// RuleSourceCheck is when a source was looked at.
+type RuleSourceCheck struct {
+	Checked time.Time `json:"checked,omitzero"`
+	Next    time.Time `json:"next,omitzero"`
+	Error   string    `json:"error,omitempty"`
+}
+
+// RuleSourceView is a source and what it brought.
+type RuleSourceView struct {
+	rulesource.Source
+	RuleSourceCheck
+	Release int64                 `json:"release,omitempty"` // its number
+	Created time.Time             `json:"created,omitzero"`
+	Rules   int                   `json:"rules"` // of it that run
+	Offers  []rulesource.PackInfo `json:"offers"`
+	Changes []RuleChange          `json:"changes"`
+	Refused []rulesource.Refused  `json:"refused,omitempty"`
+	// Own are the rules a file of this machine has too: the file's run.
+	Own []string `json:"own,omitempty"`
+}
+
+// RuleChange is a change that waits.
+type RuleChange struct {
+	ID    string `json:"id"` // as it runs
+	Title string `json:"title,omitempty"`
+	Pack  string `json:"pack"`
+	Kind  string `json:"kind"` // changed or removed
+	Hash  string `json:"hash"`
+	Old   string `json:"old"`
+	New   string `json:"new,omitempty"`
+	Diff  string `json:"diff,omitempty"` // from old to new, as confedit.Diff writes it
+}
+
+// RuleSources is GET /v1/rule-sources.
+type RuleSources struct {
+	Sources []RuleSourceView `json:"sources"`
+	// Presets are the sources built in that are not subscribed to.
+	Presets []RulePreset `json:"presets"`
+	Every   string       `json:"every,omitempty"`
+	Writes  bool         `json:"writes"` // changes go into tempeh.yaml
+	Why     string       `json:"why,omitempty"`
+}
+
+// RulePreset is a source built in.
+type RulePreset struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+func (a *API) ruleSources() RuleSources {
+	cfg := a.Config()
+	rep := RuleSources{Sources: []RuleSourceView{}, Presets: []RulePreset{}}
+	if cfg.RuleSources.Every > 0 {
+		rep.Every = cfg.RuleSources.Every.String()
+	}
+	origin := map[string]string{}
+	count := map[string]int{}
+	for _, r := range a.Edge.Engine.Rules().Rules {
+		m := r.Meta()
+		origin[m.ID] = m.Origin
+		if m.Origin != "" && !rulesource.IsNext(m.ID) {
+			count[m.Origin]++
+		}
+	}
+	for _, src := range cfg.RuleSources.Sources {
+		v := RuleSourceView{Source: src, Offers: []rulesource.PackInfo{}, Changes: []RuleChange{}, Rules: count[src.Name]}
+		if a.RuleSources != nil {
+			v.RuleSourceCheck = a.RuleSources.Checked(src)
+		}
+		st, err := rulesource.ReadState(cfg.RuleSourcesDir(), src.Name)
+		if err != nil {
+			v.Error = err.Error()
+		}
+		if st != nil {
+			v.Release, v.Created, v.Refused, v.Offers = st.Sequence, st.Created, st.Refused, st.PackInfos(src)
+			for _, r := range st.Rules {
+				if id := src.ID(r.ID); src.Wants(r.Pack) && origin[id] == "" {
+					v.Own = append(v.Own, id)
+				}
+			}
+			for _, c := range st.Changes {
+				id := src.ID(c.ID)
+				if !src.Wants(c.Pack) || slices.Contains(v.Own, id) {
+					continue // the file's rule runs: nothing of it changes
+				}
+				ch := RuleChange{ID: id, Pack: c.Pack, Kind: c.Kind, Hash: c.Hash, Old: st.Text(src, id), New: c.YAML}
+				if s, err := rulesource.Spec(ch.Old); err == nil {
+					ch.Title = s.Title
+				}
+				if ch.New != "" {
+					ch.Diff = confedit.Diff([]byte(ch.Old), []byte(ch.New))
+				}
+				v.Changes = append(v.Changes, ch)
+			}
+		}
+		rep.Sources = append(rep.Sources, v)
+	}
+	for _, p := range rulesource.Presets {
+		if !slices.ContainsFunc(cfg.RuleSources.Sources, func(s rulesource.Source) bool { return s.Name == p.Name }) {
+			rep.Presets = append(rep.Presets, RulePreset{Name: p.Name, Title: p.Title, URL: p.URL})
+		}
+	}
+	fs := a.configFileState()
+	rep.Writes, rep.Why = fs.Writes, fs.Why
+	return rep
+}
+
+func (a *API) listRuleSources(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, a.ruleSources())
+}
+
+// namedSource is the source the request names, or it answers that there is
+// none.
+func (a *API) namedSource(w http.ResponseWriter, name string) (rulesource.Source, bool) {
+	for _, s := range a.Config().RuleSources.Sources {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	writeErr(w, http.StatusNotFound, "no rule source is named "+name)
+	return rulesource.Source{}, false
+}
+
+// ruleSourcesInFile reports whether a change can go into tempeh.yaml; the
+// sources have no other place, so otherwise it answers why.
+func (a *API) ruleSourcesInFile(w http.ResponseWriter) bool {
+	yes, handled := a.toFile(w)
+	if !handled && !yes {
+		writeErr(w, http.StatusConflict, "tempeh.yaml is not written here ("+a.configFileState().Why+"): change rule_sources.sources there")
+	}
+	return yes && !handled
+}
+
+// sourceItem is a source as tempeh.yaml has it.
+func sourceItem(s rulesource.Source) map[string]any {
+	item := map[string]any{}
+	if s.Preset != "" {
+		item["preset"] = s.Preset
+	} else {
+		item["name"], item["url"], item["key"] = s.Name, s.URL, s.Key
+	}
+	if len(s.Packs) > 0 {
+		packs := make([]any, len(s.Packs))
+		for i, p := range s.Packs {
+			packs[i] = p
+		}
+		item["packs"] = packs
+	}
+	if s.Trust == rulesource.TrustFull {
+		item["trust"] = s.Trust
+	}
+	return item
+}
+
+func readRuleSource(w http.ResponseWriter, r *http.Request) (src rulesource.Source, ok bool) {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&src); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return src, false
+	}
+	src.URL, src.Key = strings.TrimSpace(src.URL), strings.TrimSpace(src.Key)
+	return src, true
+}
+
+// addRuleSource subscribes to a source and takes its rules.
+func (a *API) addRuleSource(w http.ResponseWriter, r *http.Request) {
+	src, ok := readRuleSource(w, r)
+	if !ok {
+		return
+	}
+	if err := src.Resolve(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	note(r, "source", src.Name, "url", src.URL, "key", src.Key, "trust", src.Trust)
+	if slices.ContainsFunc(a.Config().RuleSources.Sources, func(s rulesource.Source) bool { return s.Name == src.Name }) {
+		writeErr(w, http.StatusConflict, "a rule source named "+src.Name+" is there already")
+		return
+	}
+	if a.Config().RuleSourcesDir() == "" {
+		writeErr(w, http.StatusConflict, "set rule_sources.dir to a writable directory first: there is no state.bans_file to keep the rules next to")
+		return
+	}
+	if !a.ruleSourcesInFile(w) {
+		return
+	}
+	if a.inFile(w, r, ConfigOp{Append: []string{"rule_sources", "sources"}, Item: sourceItem(src), Named: src.Name}) {
+		a.takeRules(w, r, src.Name)
+	}
+}
+
+// setRuleSource changes which packs of a source are taken, and its trust.
+func (a *API) setRuleSource(w http.ResponseWriter, r *http.Request) {
+	req, ok := readRuleSource(w, r)
+	if !ok {
+		return
+	}
+	src, ok := a.namedSource(w, r.PathValue("name"))
+	if !ok {
+		return
+	}
+	if req.URL != "" && req.URL != src.URL || req.Key != "" && req.Key != src.Key || req.Name != "" && req.Name != src.Name {
+		writeErr(w, http.StatusBadRequest, "the name, address and key of a source stay: remove it and add the other one")
+		return
+	}
+	src.Packs, src.Trust = req.Packs, req.Trust
+	if src.Preset != "" {
+		src.Name, src.URL = "", ""
+	}
+	if err := src.Resolve(); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	note(r, "source", src.Name, "packs", strings.Join(src.Packs, ","), "trust", src.Trust)
+	if !a.ruleSourcesInFile(w) {
+		return
+	}
+	if a.inFile(w, r, ConfigOp{Replace: []string{"rule_sources", "sources"}, Item: sourceItem(src), Named: src.Name}) {
+		a.takeRules(w, r, src.Name)
+	}
+}
+
+// removeRuleSource ends a subscription: its rules go, and the files of this
+// machine a preset stood in for run again.
+func (a *API) removeRuleSource(w http.ResponseWriter, r *http.Request) {
+	src, ok := a.namedSource(w, r.PathValue("name"))
+	if !ok {
+		return
+	}
+	note(r, "source", src.Name)
+	if !a.ruleSourcesInFile(w) {
+		return
+	}
+	if !a.inFile(w, r, ConfigOp{Remove: []string{"rule_sources", "sources"}, Named: src.Name}) {
+		return
+	}
+	if slices.ContainsFunc(a.Config().RuleSources.Sources, func(s rulesource.Source) bool { return s.Name == src.Name }) {
+		writeErr(w, http.StatusConflict, "the source "+src.Name+" is still in tempeh.yaml: take it out there")
+		return
+	}
+	a.listRuleSources(w, r)
+}
+
+func (a *API) syncRuleSource(w http.ResponseWriter, r *http.Request) {
+	src, ok := a.namedSource(w, r.PathValue("name"))
+	if !ok {
+		return
+	}
+	note(r, "source", src.Name)
+	a.takeRules(w, r, src.Name)
+}
+
+// takeRules looks at a source and answers with all of them. A look that
+// failed is in the answer (RuleSourceView.Error), not a failure of the
+// request: the subscription stands, and tempeh looks again.
+func (a *API) takeRules(w http.ResponseWriter, r *http.Request, name string) {
+	src, ok := a.namedSource(w, name)
+	if !ok {
+		return
+	}
+	if a.RuleSources != nil {
+		d, err := a.RuleSources.Sync(r.Context(), src)
+		switch {
+		case err != nil:
+			note(r, "err", err.Error())
+		case d != nil:
+			note(r, "new", len(d.New), "updated", len(d.Updated), "removed", len(d.Removed), "waiting", len(d.Waiting),
+				"ids", firstOf(20, d.New, d.Updated, d.Removed, d.Waiting))
+		}
+	}
+	a.listRuleSources(w, r)
+}
+
+// RuleDecision is the body of POST /v1/rule-sources/{name}/changes/{id}.
+type RuleDecision struct {
+	Hash string `json:"hash"` // of the change, as it was looked at
+	Take bool   `json:"take"` // false: the rule stays as it is
+}
+
+func (a *API) decideRuleChange(w http.ResponseWriter, r *http.Request) {
+	src, ok := a.namedSource(w, r.PathValue("name"))
+	if !ok {
+		return
+	}
+	var req RuleDecision
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	id := r.PathValue("id")
+	note(r, "source", src.Name, "rule", id, "take", req.Take, "change", req.Hash)
+	if a.RuleSources == nil {
+		writeErr(w, http.StatusNotFound, rulesource.ErrNoChange.Error())
+		return
+	}
+	switch err := a.RuleSources.Decide(src, id, req.Hash, req.Take); {
+	case errors.Is(err, rulesource.ErrNoChange):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, rulesource.ErrChanged):
+		writeErr(w, http.StatusConflict, err.Error())
+	case err != nil:
+		failed(w, err)
+	default:
+		a.listRuleSources(w, r)
+	}
+}
+
+// subscribedText is the entry of a rule that came from a source, "" when
+// it did not.
+func (a *API) subscribedText(m *engine.Meta) string {
+	for _, src := range a.Config().RuleSources.Sources {
+		if src.Name != m.Origin {
+			continue
+		}
+		if st, err := rulesource.ReadState(a.Config().RuleSourcesDir(), src.Name); err == nil && st != nil {
+			return st.Text(src, m.ID)
+		}
+	}
+	return ""
+}

@@ -2,15 +2,17 @@
 
 ```text
 .
-├── cmd/tempeh/           CLI: run · ctl · check · simulate · sigma · geoip · enforce · health · version
+├── cmd/tempeh/           CLI: run · ctl · check · simulate · rules · sigma · geoip · enforce · health · version
 ├── internal/             the packages below (importable only from this module)
 ├── policies/             default CEL policies
+├── rules/release.json    the policies as subscribers get them, signed
 ├── rules/sigma/          local Sigma rules; SigmaHQ rules are synced into sigmahq/
 ├── deploy/               tempeh.yaml, tempeh.local.yaml (go run), nginx.conf (demo site), docs-nginx.conf, lb/ (HAProxy, nginx, Traefik, Caddy), monitoring
 ├── docs/                 the documentation, a page per topic, with its logo, screenshots and the site's stylesheet
 ├── scripts/demo.sh       sends normal and malicious requests
 ├── scripts/rollout.sh    updates the workers one at a time
 ├── scripts/docs.sh       makes docs/ into the documentation site (with docs.awk)
+├── scripts/sign-rules.sh signs policies/ into rules/release.json
 ├── scripts/fuzz.sh       runs every fuzz target, one after another
 ├── scripts/landmask.go   the dashboard's world map, countrymask.go its countries, countrycells.go their cells for internal/geo
 ├── scripts/cdnranges.go  the ranges of the CDNs trusted_proxies knows by name, before a release
@@ -38,6 +40,7 @@
 | `internal/engine` | request model, scoring, decision traces |
 | `internal/body` | request body inspection while streaming (form, multipart, JSON, XML) |
 | `internal/policy` | CEL policies |
+| `internal/rulesource` | subscribed rules: the signed release, who may publish what, the plan of what is taken and what waits, the download |
 | `internal/sigma` | Sigma compiler (conditions, modifiers, field mapping), the Aho–Corasick prefilter, correlation rules |
 | `internal/state` | per-client counters (bounded), bans, hosts, routes, tokens and the other settings made at runtime |
 | `internal/events` | ring buffer and JSONL event log; reading the other workers' logs |

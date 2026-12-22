@@ -108,6 +108,8 @@ type API struct {
 	Storage func() []Storage
 	// SigmaSync keeps the SigmaHQ rules current (optional).
 	SigmaSync SigmaSyncer
+	// RuleSources takes the rules of rule_sources (optional).
+	RuleSources RuleSourcer
 	// SigmaStore passes uploaded Sigma rules on to workers on other hosts
 	// (cluster.redis; optional): rule id, YAML.
 	SigmaStore state.Store
@@ -215,6 +217,12 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/sigma/test", write(a.testSigma))
 	mux.HandleFunc("POST /v1/sigma/sync", write(a.syncSigma))
 	mux.HandleFunc("DELETE /v1/sigma/{id}", write(a.removeSigma))
+	mux.HandleFunc("GET /v1/rule-sources", read(a.listRuleSources))
+	mux.HandleFunc("POST /v1/rule-sources", write(a.addRuleSource))
+	mux.HandleFunc("PUT /v1/rule-sources/{name}", write(a.setRuleSource))
+	mux.HandleFunc("DELETE /v1/rule-sources/{name}", write(a.removeRuleSource))
+	mux.HandleFunc("POST /v1/rule-sources/{name}/sync", write(a.syncRuleSource))
+	mux.HandleFunc("POST /v1/rule-sources/{name}/changes/{id}", write(a.decideRuleChange))
 	mux.HandleFunc("GET /v1/bans", read(a.listBans))
 	mux.HandleFunc("GET /v1/anomalies", read(a.listAnomalies))
 	mux.HandleFunc("GET /v1/anomalies/{id}", read(a.getAnomaly))

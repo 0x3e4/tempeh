@@ -38,6 +38,7 @@ const (
 	Ban          = "ban"           // a ban was added through the admin API
 	ReloadError  = "reload_error"  // rules failed to (re)load
 	SigmaSync    = "sigma_sync"    // sigma.sync brought new rules
+	RuleSource   = "rule_source"   // a source of rule_sources brought new or changed rules
 	MCP          = "mcp"           // an MCP client acted, or one of its tokens turned up where it should not
 	Anomaly      = "anomaly"       // traffic left what is normal for the hour, and came back (internal/learn)
 	LoginUnusual = "login_unusual" // a good login came from a place new to its account (login.unusual)
@@ -84,6 +85,7 @@ var Kinds = []struct{ Kind, Means string }{
 	{Ban, "a ban was added on the dashboard or through the admin API"},
 	{ReloadError, "rules or tempeh.yaml failed to load"},
 	{SigmaSync, "the Sigma sync brought new or changed rules"},
+	{RuleSource, "a subscription brought new rules, or changes that wait to be taken"},
 	{MCP, "an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"},
 	{Anomaly, "traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"},
 	{LoginUnusual, "a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels"},

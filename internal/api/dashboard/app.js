@@ -5706,6 +5706,7 @@
     ban: tr("a ban was added on the dashboard or through the admin API"),
     reload_error: tr("rules or tempeh.yaml failed to load"),
     sigma_sync: tr("the Sigma sync brought new or changed rules"),
+    rule_source: tr("a source of subscribed rules brought new or changed ones, or a change waits for you"),
     mcp: tr("an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"),
     anomaly: tr("traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"),
     login_unusual: tr("a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels"),
@@ -7185,6 +7186,118 @@
     out.onclick = () => write("POST", "auth/logout").then(() => location.assign("auth/signed-out"), (e) => say(e.message, true));
   }
 
+  // ---- subscribed rules (rule_sources) ------------------------------------------
+
+  // A rule id that ends so is the new version of an enforced rule, which
+  // runs in shadow beside it until someone takes it (internal/rulesource).
+  const NEXT = "@next";
+
+  function renderRuleSources(rep) {
+    const may = allowed.admin && rep.writes;
+    const list = (rep.sources || []).filter((s) => !isGone("source:" + s.name));
+    const offered = (rep.presets || []).concat((rep.sources || []).filter((s) => s.preset && isGone("source:" + s.name)));
+    $("source-box").hidden = !may;
+    $("sources-note").hidden = !allowed.admin || rep.writes;
+    $("sources-note").textContent = rep.writes ? "" : tr("tempeh.yaml is not written here ({why}): change rule_sources.sources there and reload.", { why: clean(rep.why || "") });
+    $("sources-meta").textContent = !list.length ? "" : rep.every ? tr("looked at every {time}", { time: shortDuration(rep.every) }) : tr("looked at only when asked");
+    const at = (s) => "api/rule-sources/" + encodeURIComponent(s.name);
+    const title = (s) => s.preset || s.title ? tr("tempeh's own rules") : clean(s.name);
+    const set = (s, change, done) => doing(() => write("PUT", at(s), JSON.stringify({ packs: s.packs || [], trust: s.trust, ...change })), done);
+    const state = (s) => s.error ? mark(s.release ? "warn" : "bad", s.release ? tr("stale") : tr("failed")) : s.release ? mark("ok", tr("on")) : mark("off", tr("not fetched yet"));
+
+    // A pack ticked or cleared goes at once. All of them: those to come too.
+    const packs = (s) => el("fieldset", { class: "source-packs" }, el("legend", { class: "field__label" }, tr("packs")),
+      s.offers.map((p) => el("label", { class: "check" },
+        el("input", { type: "checkbox", checked: p.taken, disabled: !may, onchange: (ev) => {
+          const names = s.offers.filter((o) => o.name === p.name ? ev.target.checked : o.taken).map((o) => o.name);
+          if (!names.length) {
+            ev.target.checked = true;
+            say(tr("Keep at least one pack, or end the subscription."), true);
+            return;
+          }
+          set(s, { packs: names.length === s.offers.length ? [] : names }, ev.target.checked ? tr("Took the pack {pack}.", { pack: clean(p.name) }) : tr("Left out the pack {pack}.", { pack: clean(p.name) }));
+        } }), el("span", {}, el("span", { translate: "no" }, clean(p.name)), " ", el("span", { class: "meta" }, fmt(p.rules))))));
+    const trust = (s) => el("label", { class: "field source-trust" }, el("span", { class: "field__label" }, tr("its rules")),
+      el("select", { class: "select", disabled: !may, onchange: (ev) => set(s, { trust: ev.target.value }, tr("Saved.")) },
+        el("option", { value: "review", selected: s.trust !== "full" }, tr("start in shadow, changes wait for you")),
+        el("option", { value: "full", selected: s.trust === "full" }, tr("run as published, at once"))));
+    const more = (s) => el("details", { class: "route-more" }, el("summary", {}, tr("packs and trust")),
+      el("div", { class: "source-set" }, s.offers.length ? packs(s) : null, trust(s)));
+    const refused = (s) => (s.refused || []).length ? el("details", { class: "route-more" },
+      el("summary", {}, s.refused.length === 1 ? tr("{n} rule not taken", { n: fmt(1) }) : tr("{n} rules not taken", { n: fmt(s.refused.length) })),
+      el("ul", { class: "source-list" }, s.refused.map((r) => el("li", {}, el("code", { translate: "no" }, clean(r.id || r.pack)), " ", clean(r.why))))) : null;
+    const own = (s) => (s.own || []).length ? el("details", { class: "route-more" },
+      el("summary", {}, s.own.length === 1 ? tr("{n} rule of your own files runs instead", { n: fmt(1) }) : tr("{n} rules of your own files run instead", { n: fmt(s.own.length) })),
+      el("ul", { class: "source-list" }, s.own.map((id) => el("li", {}, el("code", { translate: "no" }, clean(id)))))) : null;
+
+    const cols = 6;
+    const rows = list.flatMap((s) => [
+      el("tr", { key: s.name, class: "has-sub" },
+        el("td", {}, title(s), el("span", { class: "fact__sub" }, el("span", { class: "url-breaks", translate: "no" }, clean(s.url)))),
+        el("td", { class: "nowrap" }, state(s)),
+        el("td", { class: "num opt" }, s.release ? fmt(s.rules) : ""),
+        el("td", { class: "opt nowrap meta" }, s.release ? [tr("no. {n}", { n: fmt(s.release) }), s.created ? [", ", el("time", { datetime: s.created, title: stamp(s.created) }, relative(s.created))] : null] : ""),
+        el("td", { class: "opt nowrap meta" }, s.checked ? el("time", { datetime: s.checked, title: stamp(s.checked) }, relative(s.checked)) : ""),
+        el("td", { class: "nowrap wrap-narrow" }, allowed.admin ? el("span", { class: "acts" },
+          el("button", { type: "button", class: "link", onclick: () => doing(() => write("POST", at(s) + "/sync"), tr("Looked at {source}.", { source: title(s) })) }, tr("look now")),
+          may ? sureButton(s.preset ? tr("turn off") : tr("remove"), () => doing(removal("source:" + s.name, at(s)), tr("The rules of {source} are out.", { source: title(s) })), "source:" + s.name) : null) : null)),
+      el("tr", { key: s.name + ":more", class: "sub-row" }, el("td", { colspan: cols, class: "meta" },
+        s.error ? el("p", { class: "source-error" }, clean(s.error)) : null, more(s), refused(s), own(s)))])
+      .concat(offered.map((p) => el("tr", { key: p.name },
+        el("td", {}, title({ preset: p.name }), el("span", { class: "fact__sub" }, el("span", { class: "url-breaks", translate: "no" }, clean(p.url)))),
+        el("td", { class: "nowrap" }, mark("off", tr("off"))),
+        el("td", { class: "opt" }), el("td", { class: "opt" }), el("td", { class: "opt" }),
+        el("td", { class: "nowrap wrap-narrow" }, may ? el("button", { type: "button", class: "btn", onclick: () => {
+          gone.delete("source:" + p.name);
+          doing(() => write("POST", "api/rule-sources", JSON.stringify({ preset: p.name })), tr("Subscribed to {source}.", { source: title({ preset: p.name }) }));
+        } }, tr("turn on")) : null))));
+    full($("sources"), el("div", { class: "table-wrap" }, el("table", { class: "compact" },
+      el("thead", {}, el("tr", {}, el("th", { scope: "col" }, tr("source")), el("th", { scope: "col" }, tr("state")), el("th", { scope: "col", class: "num opt" }, tr("rules")),
+        el("th", { scope: "col", class: "opt" }, tr("release")), el("th", { scope: "col", class: "opt" }, tr("looked at")),
+        el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, tr("Actions"))))),
+      el("tbody", {}, rows))));
+
+    // What waits: the change line by line, how its new version did in
+    // shadow so far, and the two answers.
+    const waiting = list.flatMap((s) => (s.changes || []).map((c) => ({ s, c })));
+    if (!waiting.length) {
+      $("source-changes").replaceChildren();
+      return;
+    }
+    const decide = (s, c, take) => doing(() => write("POST", at(s) + "/changes/" + encodeURIComponent(c.id), JSON.stringify({ hash: c.hash, take })),
+      take ? (c.kind === "removed" ? tr("{rule} is out.", { rule: clean(c.id) }) : tr("The new {rule} is in force.", { rule: clean(c.id) })) : tr("{rule} stays as it is.", { rule: clean(c.id) }));
+    const tried = (c) => ruling.all.find((r) => r.id === c.id + NEXT);
+    full($("source-changes"), el("h3", { class: "source-head" }, waiting.length === 1 ? tr("{n} change waits for you", { n: fmt(1) }) : tr("{n} changes wait for you", { n: fmt(waiting.length) })),
+      el("ul", { class: "source-changes" }, waiting.map(({ s, c }) => {
+        const t = tried(c), v = t && t.if_enforced;
+        return el("li", { key: s.name + ":" + c.id },
+          el("p", {}, clean(c.title || c.id), " ", el("code", { class: "meta", translate: "no" }, clean(c.id))),
+          el("p", { class: "meta" }, c.kind === "removed" ? tr("{source} does not publish it any more; it still runs here.", { source: title(s) }) : tr("{source} changed it; the version you enforce still runs.", { source: title(s) }),
+            v ? [" ", tr("The new one, enforced this week:"), " ", verdictMark(v.verdict), " ",
+              t.hits ? el("button", { type: "button", class: "link", onclick: () => filterQuery("rule:" + quoteQ(t.id)) }, tr("show its decisions")) : null] : null),
+          el("details", { class: "route-more" }, el("summary", {}, c.kind === "removed" ? tr("the rule") : tr("what changes")), diffPre((c.kind === "removed" ? c.old : c.diff).trimEnd())),
+          allowed.admin ? el("p", { class: "acts" },
+            el("button", { type: "button", class: "btn", onclick: () => decide(s, c, true) }, c.kind === "removed" ? tr("take it out") : tr("take the new version")),
+            el("button", { type: "button", class: "link", onclick: () => decide(s, c, false) }, tr("keep mine"))) : null);
+      })));
+  }
+
+  $("source-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const name = $("source-name").value.trim(), url = $("source-url").value.trim(), key = $("source-key").value.trim();
+    if (!name || !url || !key) {
+      say(!name ? tr("Name the source: lowercase letters, digits and -. Its rules' ids start with it.") : !url ? tr("Give the address of the published file: https:// only.") : tr("Give the publisher's public key: it starts with ed25519:."), true);
+      $(!name ? "source-name" : !url ? "source-url" : "source-key").focus();
+      return;
+    }
+    gone.delete("source:" + name);
+    doing(() => write("POST", "api/rule-sources", JSON.stringify({ name, url, key })), tr("Subscribed to {source}.", { source: clean(name) })).then((ok) => {
+      if (!ok) return;
+      ev.target.reset();
+      $("source-box").open = false;
+    });
+  });
+
   // ---- rules -----------------------------------------------------------------
 
   const ruling = { all: [], added: new Map(), uploaded: new Set(), q: "", open: new Set(), verdict: "" };
@@ -7197,7 +7310,7 @@
     // here, first, with why, so it can be fixed or deleted.
     const failed = [...ruling.added.values()].filter((p) => !p.loaded && !isGone("rule:" + p.id))
       .map((p) => ({ id: p.id, title: p.title, source: "policy", mode: "not loaded", hits: 0, failed: p.error || tr("not loaded yet") }));
-    const list = ruling.all.concat(failed).filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + shown("mode", r.mode) + " " + r.source).toLowerCase().includes(q))
+    const list = ruling.all.concat(failed).filter((r) => !q || (r.id + " " + (r.title || "") + " " + r.mode + " " + shown("mode", r.mode) + " " + r.source + " " + (r.origin || "")).toLowerCase().includes(q))
       .sort((a, b) => (!!b.failed - !!a.failed) || (mine(b) - mine(a)) || (b.hits - a.hits) || a.id.localeCompare(b.id));
     const loaded = { loaded: fmt(ruling.all.length), shadow: fmt(ruling.all.filter((r) => r.mode === "shadow").length), failed: fmt(failed.length) };
     $("rules-meta").textContent = (failed.length ? tr("{loaded} loaded, {shadow} in shadow, {failed} not loaded.", loaded) : tr("{loaded} loaded, {shadow} in shadow.", loaded)) +
@@ -7215,6 +7328,7 @@
       return el("button", { type: "button", class: "link rule-hits", title: says, "aria-label": text + ": " + says, onclick: () => filterQuery("rule:" + quoteQ(r.id)) }, text);
     };
     const mode = (r) => r.failed ? el("span", { class: "rule-failed" }, tr("not loaded"))
+      : r.id.endsWith(NEXT) ? el("span", { class: "meta", title: tr("The new version of a rule you enforce: it watches until you take it, under subscribed rules") }, tr("waits"))
       : allowed.enabled
       ? el("select", { class: "select select--row", "aria-label": tr("Mode of {rule}", { rule: clean(r.id) }),
         onchange: (ev) => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(r.id), JSON.stringify({ mode: ev.target.value })), tr("{rule} is now in {mode}.", { rule: clean(r.id), mode: ev.target.value })) },
@@ -7262,7 +7376,7 @@
                 tr("{n} matches taken on this worker", { n: fmt(r.excepted || 0) })))) : null,
             r.failed ? el("span", { class: "meta rule-failed" }, clean(r.failed))
               : el("span", { class: "meta clip narrow-only" }, effect(r) + " · ", hitsLink(r, r.hits === 1 ? tr("{n} hit", { n: fmt(r.hits) }) : tr("{n} hits", { n: fmt(r.hits) })))),
-          el("td", { class: "opt nowrap" }, clean(r.source)),
+          el("td", { class: "opt nowrap" }, clean(r.source), r.origin ? el("span", { class: "fact__sub" }, tr("from {preset}", { preset: clean(r.origin) })) : null),
           el("td", { class: "opt nowrap" }, r.failed ? "" : effect(r)),
           el("td", {}, mode(r)),
           el("td", { class: "opt nowrap" }, r.if_enforced ? el("button", { type: "button", class: "link rollout-verdict", "aria-expanded": String(!!isOpen),
@@ -7328,7 +7442,7 @@
       el("p", { class: "acts" },
         el("button", { type: "button", class: "link", onclick: () => filterQuery("rule:" + quoteQ(id)) }, tr("show its decisions")),
         c.visitors ? el("button", { type: "button", class: "link", onclick: () => filterQuery("rule:" + quoteQ(id) + " AND action:allow AND status:[200 TO 399]") }, tr("show those that looked like visitors")) : null,
-        allowed.enabled && r.mode === "shadow" ? sureButton(tr("enforce"), () => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(id), JSON.stringify({ mode: "enforce" })),
+        allowed.enabled && r.mode === "shadow" && !id.endsWith(NEXT) ? sureButton(tr("enforce"), () => doing(() => write("PATCH", "api/rules/" + encodeURIComponent(id), JSON.stringify({ mode: "enforce" })),
           tr("{rule} is now in {mode}.", { rule: clean(id), mode: shown("mode", "enforce") })), "enforce-rule:" + id) : null));
   }
 
@@ -10149,7 +10263,7 @@
     // The statistics compare with the window before; the rest need not.
     const statsPath = "api/stats?window=" + state.window + "&top=10";
     const compare = state.page === "statistics" ? "&compare=1" : "";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep, proposalRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep, proposalRep, sourceRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + compare + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -10188,6 +10302,7 @@
       state.page === "rules" ? api("api/thresholds") : null,
       featureOn("cache") ? api("api/cache") : null,
       state.page === "settings" && state.sec === "mcp" ? api("api/mcp/proposals") : null,
+      state.page === "rules" ? api("api/rule-sources") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -10198,6 +10313,8 @@
       ruling.added = new Map((added.status === "fulfilled" && added.value || []).map((p) => [p.id, p]));
       ruling.uploaded = new Set((uploaded.status === "fulfilled" && uploaded.value || []).map((s) => s.id));
       renderRules();
+      if (sourceRep.status === "fulfilled" && sourceRep.value) renderRuleSources(sourceRep.value);
+      else if (sourceRep.status === "rejected") stale($("sources"), "api/rule-sources", sourceRep.reason);
       if (added.status === "fulfilled" && uploaded.status === "fulfilled") syncEditing(); // a list that failed to come says nothing of what was deleted
     }
     if (roomsRep.status === "fulfilled" && roomsRep.value) {

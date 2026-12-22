@@ -542,6 +542,38 @@
     <p class="meta block__note">Learned from the requests the upstream answered with 2xx or 3xx, by every worker (the others as of their last save, once a minute). An endpoint not in the document is one clients use that the document lacks: an API nobody wrote down, or a document behind the code. The draft is an OpenAPI document of what was learned, to check and fill in, then to give tempeh as the API's document.</p>
   </section>
 
+  <section class="block" data-pg="rules" aria-labelledby="h-sources">
+    <div class="head">
+      <h2 id="h-sources">Subscribed rules</h2>
+      <p class="meta" id="sources-meta"></p>
+    </div>
+    <p class="meta block__lede">Rules others publish, kept up to date by tempeh. A new rule starts in shadow, and a change to a rule you enforce waits here until you take it.</p>
+    <p class="meta" id="sources-note" hidden></p>
+    <div class="region" id="sources"></div>
+    <div class="region" id="source-changes"></div>
+    <details class="room-form" id="source-box" hidden>
+      <summary>subscribe to another source</summary>
+      <p class="meta block__lede">Another tempeh, a team or a community publishes one signed file. Its key comes from the publisher: rules signed with any other are refused.</p>
+      <form class="route-form" id="source-form" novalidate>
+        <div class="field-row">
+          <span class="field">
+            <label for="source-name" class="field__label">name</label>
+            <input id="source-name" class="input input--short" type="text" translate="no" autocomplete="off" spellcheck="false" maxlength="32" placeholder="team">
+          </span>
+          <span class="field field--grow">
+            <label for="source-url" class="field__label">from</label>
+            <input id="source-url" class="input" type="url" translate="no" autocomplete="off" spellcheck="false" placeholder="https://rules.example.com/release.json">
+          </span>
+          <span class="field field--grow">
+            <label for="source-key" class="field__label">key</label>
+            <input id="source-key" class="input" type="text" translate="no" autocomplete="off" spellcheck="false" placeholder="ed25519:">
+          </span>
+          <button type="submit" class="btn">subscribe</button>
+        </div>
+      </form>
+    </details>
+  </section>
+
   <section class="block" data-pg="rules" aria-labelledby="h-rules">
     <div class="head">
       <h2 id="h-rules">Rules</h2>

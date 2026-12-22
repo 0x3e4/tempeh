@@ -9,7 +9,7 @@ A reload takes up:
 | Area | Settings |
 | --- | --- |
 | Certificates | `tls` (but not `tls.reload`) |
-| Rules | `policies`, `policies_dir`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
+| Rules | `policies`, `policies_dir`, `rule_sources`, `sigma`, `thresholds`, `rule_modes`, `rule_exceptions`, `bots.categories` |
 | Where requests go | `features`, `routes`, `backends`, `upstream_allow`, `hosts`, `hide_response_headers`, `onion_location`, `nel`, `network`, `page_scripts`, `waiting_room`, `cache` |
 | Clients | `challenge` (but not `key_file` and `private_tokens`), `pages`, `agent_canary`, `visitor_cookie`, `limits.body`, `limits.session_cookies`, `costs.default`, `costs.routes`, `mcp`, `openapi`, `markdown`, `agent_search` (but not `dir`) |
 | Lists and alerts | `feeds.lists`, `integrations`, `lookups`, `reports`, `notify`, `anomalies`, `kernel.include_bans`, `share.max_ttl` |
@@ -49,6 +49,7 @@ the restart.
 | **`reports`** | `abuseipdb`: reports of enforced blocks for an attack (`enabled`, `dry_run`, `daily_limit`, `cooldown`, `comment`, `rules`); off, and a dry run, by default; set on the dashboard too (see [Reports to AbuseIPDB](sigma-rules.md#reports-to-abuseipdb)) |
 | **`verify_crawlers`, `bots`** | verification of bot claims: published address lists, reverse DNS, Web Bot Auth agents |
 | **`policies`, `policies_dir`, `sigma`, `watch_rules`** | rule paths, where rules added at runtime go, Sigma categories, level scores, field mapping, overrides, SigmaHQ sync, automatic reload |
+| **`rule_sources`** | rules taken from others by themselves: tempeh's own by `preset`, or a signed file of someone else's; off without a source; set on the dashboard too (see [Subscribing to rules](subscribing-to-rules.md#subscribing-to-rules)) |
 | **`thresholds`, `challenge`, `tarpit`** | score thresholds (challenge off, tarpit 50, block 80; `thresholds.hosts` for hosts with their own; also on the dashboard, see [The score thresholds](changing-things-from-the-dashboard.md#the-score-thresholds)), challenge method, difficulty (growing with the score) and wait, Privacy Pass issuers, clearance lifetime and key, tarpit delay and capacity |
 | **`pages`** | the look, layout (`template`, a contact card, a footer) and texts of the challenge, blocked and error pages, their languages, which upstream errors get tempeh's page, what they take from each site's own look, overrides per host |
 | **`agent_canary`** | the notice to AI agents on what tempeh refuses, and how long a client that follows it is banned (see [The agent canary](ai-bots-and-agents.md#the-agent-canary)) |

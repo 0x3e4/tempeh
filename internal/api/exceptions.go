@@ -16,6 +16,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/policy"
+	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
@@ -73,6 +74,10 @@ func (a *API) addException(w http.ResponseWriter, r *http.Request) {
 	}
 	if !loaded {
 		writeErr(w, http.StatusNotFound, "no loaded rule with id "+st.ID)
+		return
+	}
+	if base := rulesource.BaseID(st.ID); base != st.ID {
+		writeErr(w, http.StatusConflict, "this is the new version of a subscribed rule, which waits: give "+base+" the exception, it holds for both")
 		return
 	}
 	_, resp, err := policy.CompileException(req.When)

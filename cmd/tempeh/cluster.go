@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -78,13 +79,14 @@ func randomToken() string {
 	return hex.EncodeToString(b)
 }
 
-var uploadedRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.yml$`)
+var uploadedRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 // sigmaMirror makes sigma.custom_dir hold the rules uploaded on any worker,
 // which the cluster keeps in a set (rule id: the rule's YAML).
 type sigmaMirror struct {
 	set *cluster.Set
 	ver int64
+	ext string // what the files end in, ".yml" if not set
 }
 
 // sync writes the set's rules to dir and removes the ones it no longer
@@ -94,6 +96,7 @@ func (m *sigmaMirror) sync(dir string) (bool, error) {
 	if dir == "" {
 		return false, nil
 	}
+	ext := cmp.Or(m.ext, ".yml")
 	ver, err := m.set.Version()
 	if err != nil || ver == m.ver && ver != 0 {
 		return false, err
@@ -101,9 +104,10 @@ func (m *sigmaMirror) sync(dir string) (bool, error) {
 	local := map[string]string{}
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
-		if e.Type().IsRegular() && uploadedRule.MatchString(e.Name()) {
+		id, ok := strings.CutSuffix(e.Name(), ext)
+		if e.Type().IsRegular() && ok && uploadedRule.MatchString(id) {
 			if data, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
-				local[strings.TrimSuffix(e.Name(), ".yml")] = string(data)
+				local[id] = string(data)
 			}
 		}
 	}
@@ -138,17 +142,17 @@ func (m *sigmaMirror) sync(dir string) (bool, error) {
 	}
 	changed := false
 	for id, data := range fields {
-		if !uploadedRule.MatchString(id+".yml") || local[id] == data {
+		if !uploadedRule.MatchString(id) || local[id] == data {
 			continue
 		}
-		if err := state.WriteFileAtomic(filepath.Join(dir, id+".yml"), []byte(data), 0o640); err != nil {
+		if err := state.WriteFileAtomic(filepath.Join(dir, id+ext), []byte(data), 0o640); err != nil {
 			return changed, err
 		}
 		changed = true
 	}
 	for id := range local {
 		if _, ok := fields[id]; !ok {
-			if err := os.Remove(filepath.Join(dir, id+".yml")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := os.Remove(filepath.Join(dir, id+ext)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return changed, err
 			}
 			changed = true

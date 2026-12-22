@@ -46,14 +46,15 @@ func (a *API) syncSigma(w http.ResponseWriter, r *http.Request) {
 	}
 	// What changed, for the audit log: the counts, and the ids of a few.
 	note(r, "version", res.Version, "changed", res.Changed, "new", len(res.New), "updated", len(res.Updated),
-		"removed", len(res.Removed), "refused", len(res.Refused), "new_mode", res.NewMode, "ids", firstIDs(res, 20))
+		"removed", len(res.Removed), "refused", len(res.Refused), "new_mode", res.NewMode, "ids", firstOf(20, res.New, res.Updated, res.Removed))
 	writeJSON(w, http.StatusOK, res)
 }
 
-// firstIDs names up to n of the rules a sync added, changed or removed.
-func firstIDs(res *SigmaSync, n int) string {
+// firstOf names up to n of the rules in lists: those a sync added, changed
+// or removed.
+func firstOf(n int, lists ...[]string) string {
 	var ids []string
-	for _, l := range [][]string{res.New, res.Updated, res.Removed} {
+	for _, l := range lists {
 		for _, id := range l {
 			if len(ids) == n {
 				return strings.Join(ids, ",") + ",…"

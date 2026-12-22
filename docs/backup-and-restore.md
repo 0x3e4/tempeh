@@ -162,7 +162,7 @@ the file (`config_diff`, redacted as for every change).
 
 Some sections hold such a setting among others: `dashboard` (`listen`,
 `docs_dir`, `mcp.listen`), `sigma` (`paths`, `custom_dir`, `sync.dir`),
-`feeds.dir`, `integrations.dir`, `challenge.key_file` and
+`rule_sources.dir`, `feeds.dir`, `integrations.dir`, `challenge.key_file` and
 `stats.history_dir`. So does every key named `dir` or `file`, or ending
 in `_dir` or `_file`, wherever it stands (`dashboard.oidc.client_secret_file`,
 a CA file of an integration). Where the snapshot has another value there,

@@ -57,6 +57,15 @@ Commands:
   stats [-window 1h|all] [-top 10]
                                   traffic summary and top-N tables
   bypass                          list the bypasses in effect
+  rule-sources                    the rules subscribed to (rule_sources), and the
+                                  changes to enforced ones that wait
+  rule-sources add tempeh|<name> -url <url> -key <key> [-packs a,b] [-trust review|full]
+                                  subscribe; tempeh's own rules need no -url and
+                                  -key; written into tempeh.yaml
+  rule-sources rm|sync <name>     end a subscription, or look at it now
+  rule-sources diff|take|keep <rule-id>
+                                  a change that waits: show it, take it, or keep
+                                  the rule as it is
   bypass all|<host> -for 1h [-reason text]
                                   stop enforcing for a while, at most 24h
   bypass off all|<host>           enforce again
@@ -283,6 +292,8 @@ func cmdCtl(args []string) error {
 		return c.ruleMode(rest)
 	case "sigma":
 		return c.sigma(rest)
+	case "rule-sources":
+		return c.ruleSources(rest)
 	case "stats":
 		return c.stats(rest)
 	case "blocklist":

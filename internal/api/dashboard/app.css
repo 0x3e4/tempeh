@@ -860,6 +860,20 @@ details.room-form > summary { cursor: pointer; width: fit-content; color: var(--
 details.room-form > summary::marker { color: var(--color-muted); }
 details.room-form[open] > summary { color: inherit; }
 
+/* subscribed rules: each source with its packs and trust, then the changes that wait */
+.source-set { contain: inline-size; /* the longest choice does not widen the table */ display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-sm) var(--space-xl); margin: var(--space-xs) 0 var(--space-sm); }
+.source-packs { display: flex; flex-wrap: wrap; gap: 0 var(--space-md); min-width: 0; margin: 0; padding: 0; border: 0; }
+.source-packs legend { padding: 0; }
+.source-trust { display: grid; grid-template-columns: minmax(0, max-content); gap: var(--space-2xs); min-width: 0; max-width: 100%; }
+.source-trust .select { max-width: 100%; }
+.source-list { margin: var(--space-xs) 0; padding-left: var(--space-md); }
+.source-error { color: var(--color-error); }
+.source-head { margin-top: var(--space-lg); }
+.source-changes { display: grid; gap: var(--space-md); margin: var(--space-sm) 0 0; padding: 0; list-style: none; }
+.source-changes > li { min-width: 0; padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); overflow-wrap: anywhere; }
+.source-changes .route-more[open] { grid-template-columns: minmax(0, 1fr); } /* a long line scrolls in its box */
+.source-changes .acts { margin-top: var(--space-xs); }
+
 /* cache: what it answered, what it keeps, purges */
 .cache-purge { flex-wrap: wrap; align-items: end; margin-bottom: var(--space-md); }
 .cache-purge .field { flex: 1 1 14rem; }

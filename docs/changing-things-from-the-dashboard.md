@@ -45,7 +45,7 @@ With `actions` on, the page offers:
   rules;
 - for admins, also the score thresholds, hosts, routes, bot rules, MCP
   endpoints, APIs, tokens,
-  the pages' look and texts, alerts, address lists, the lookups, the
+  the pages' look and texts, alerts, address lists, rule subscriptions, the lookups, the
   network settings and a host's own robots.txt lines.
 
 The [roles](signing-in-and-roles.md#signing-in-and-roles) say who may do which. Every change goes
@@ -200,6 +200,7 @@ write_config: auto   # auto (the default): when tempeh may write the file; on: r
 | Routes (*Upstreams*) | `routes.<host>`, with the host in `hosts` when it lists names |
 | Bot rules (*Bots*) | `bots.categories.<category>` |
 | Rule modes | `rule_modes.<rule id>` |
+| Rule subscriptions (*Rules*, *Subscribed rules*) | `rule_sources.sources`; which changes were taken or kept, in `rule_sources.dir` |
 | Rule exceptions (*except here*) | `rule_exceptions.<rule id>` |
 | Score thresholds (*Rules*, *Thresholds*) | `thresholds.challenge`, `thresholds.tarpit`, `thresholds.block`; a host's own `thresholds.hosts.<host>` |
 | MCP endpoints (*mcp*) | `mcp.endpoints`, each where it stands ([more](mcp-servers.md#adding-and-changing-mcp-endpoints)) |

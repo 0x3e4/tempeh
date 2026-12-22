@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Subscribed rules (`rule_sources`): tempeh takes policy rules by itself, its own (`preset: tempeh`, from this repository) and those anyone publishes as one signed file, every 6 hours by default and for all workers at once. New rules start in shadow; a change to a rule you enforce waits, its new version in shadow beside the one in force, until you take it or keep yours. `trust: full` runs a source's rules as published. Off until a source is named: on the dashboard under *Rules*, with `tempeh ctl rule-sources`, or in tempeh.yaml. A file of the image you edited keeps winning. The alert `rule_source` (on by default) says what came. See docs/subscribing-to-rules.md.
+- `tempeh rules keygen`, `sign` and `verify` publish policy files as such a source; `scripts/sign-rules.sh` does it for tempeh's own, in `rules/release.json`.
+
 ## [0.49.0] - 2026-12-22
 
 ### Added
