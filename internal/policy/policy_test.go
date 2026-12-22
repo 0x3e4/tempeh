@@ -177,6 +177,22 @@ func TestAgenticFrameworks(t *testing.T) {
 	}{
 		{"agentic-framework-probes", big, false},
 		{"oob-callback-domain", big, false},
+		{"agentic-artex-ua", ua("Artex"), true},
+		{"agentic-artex-ua", ua("Mozilla/5.0 (Artex)"), true},
+		{"agentic-artex-ua", ua("Mozilla/5.0 (artex-recon)"), true},
+		{"agentic-artex-ua", ua("Mozilla/5.0 (compatible; ArtExVerify/2.1)"), true},
+		{"agentic-artex-ua", ua("artexverify/1.0"), true},
+		{"agentic-artex-ua", ua("artex-auth-pentest"), true},
+		{"agentic-artex-ua", ua("Mozilla/5.0 (X11; Linux x86_64) Chrome/142.0.0.0 artex-canary-7f3a"), true},
+		{"agentic-artex-ua", ua("ARTEX-Assessment/1.0 (engagement=42)"), true},
+		{"agentic-artex-ua", ua("artex_scan/0.3"), true},
+		{"agentic-artex-ua", ua("Cartex/1.0"), false}, // other products
+		{"agentic-artex-ua", ua("smartex-agent/2.0"), false},
+		{"agentic-artex-ua", ua("Artexpert/3.0"), false},
+		{"agentic-artex-ua", ua("ShopBot/1.0 (+https://artex.example/bot; bot@artex.example)"), false}, // a contact address
+		{"agentic-artex-ua", ua("ShopBot/1.0 (+https://www.artex-group.example/)"), false},
+		{"agentic-artex-ua", ua("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/142.0.0.0 Safari/537.36"), false},
+		{"agentic-artex-ua", ua(strings.Repeat("smartex-agent ", 580)), false}, // 8 KB within the cost limit
 		{"agentic-framework-ua-more", ua("BugTraceAI/2.5 Security Scanner"), true},
 		{"agentic-framework-ua-more", ua("BugtraceAI/1.0"), true},
 		{"agentic-framework-ua-more", ua("Mozilla/5.0 (compatible; T3MP3ST-JS/1.0)"), true},

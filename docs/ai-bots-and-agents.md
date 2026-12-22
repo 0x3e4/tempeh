@@ -162,9 +162,23 @@ LuaN1ao, Decepticon, Strix):
 | Rule | What | Action |
 | --- | --- | --- |
 | `agentic-framework-ua-more` | their User-Agents, such as `BugTraceAI/2.5 Security Scanner`, `RedAmon-AISurfaceRecon/1.0`, `antifox/1.0` | block |
+| `agentic-artex-ua` | ARTEX's name as a word of its own in the User-Agent, whatever the role or version: `Artex`, `Mozilla/5.0 (artex-recon)`, `ArtExVerify/2.1` | block |
 | `agentic-framework-probes` | their probe markers in the URL (`bugtraceomni7x9z`, `BT7331`, `XALG0R1XTEST`, `rdmncb=`, …) and headers (`X-Redamon-Ctx`, an `Origin` of `https://csrf-attacker.example`) | block |
 | `agentic-framework-body` | their markers in the request body (`body.text`): RedAmon's MCP client name, Xalgorix's XXE anchors, the accounts they sign up (`xalgotest123`, `btai_test_…`) | block |
 | `agentic-framework-stale-ua` | a browser's User-Agent no browser sends: cut off after `AppleWebKit/537.36`, or Chrome's version in two parts (`Chrome/124.0`) | 20 points, in shadow |
+
+`agentic-artex-ua` is there because ARTEX's model makes up new names for
+itself faster than a list can follow. It covers the User-Agents of the
+[Emerging Threats signatures](https://community.emergingthreats.net/t/coverage-for-artex-and-agentic-offensive-frameworks-aofs/3623)
+of December 2026 together with `agentic-framework-ua`. Those look for
+`artex` anywhere, to hunt with; tempeh blocks, so `Cartex/1.0`,
+`smartex-agent` and a contact address such as `https://artex.example/bot`
+are left alone. If your own app or a partner's is called Artex, or you
+have ordered a test that sends `ARTEX-Assessment/1.0`, set the rule to
+shadow with `rule_modes: {agentic-artex-ua: shadow}`; for that test,
+`agentic-framework-ua` still blocks the names on its list. The signatures
+for ARTEX's response headers and its domain watch what your machines call
+out to, which does not pass through tempeh: they belong in Suricata.
 
 Others (PentAGI, PentestGPT, PentestCode, Cairn) send nothing of their
 own: they run nmap, ffuf, nuclei, sqlmap and curl as those come. Strix

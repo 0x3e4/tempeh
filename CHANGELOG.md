@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `agentic-artex-ua` (block): the attack framework ARTEX by its name as a word of its own in the User-Agent, whatever the role or version (`Artex`, `Mozilla/5.0 (artex-recon)`, `ArtExVerify/2.1`, `artex-auth-pentest`). With `agentic-framework-ua` it covers the User-Agents of the Emerging Threats signatures of December 2026. Other products (`Cartex/1.0`, `smartex-agent`) and contact addresses are left alone.
+
 ### Changed
 
 - The screenshots in the README and the documentation show the dashboard as it is now: the new logo, the refreshed overview, top lists, decisions, page editor and swarms.

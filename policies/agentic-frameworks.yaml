@@ -20,8 +20,28 @@
 # Most are in the User-Agent, the URL or a header; some frameworks mark
 # request bodies too (an XXE file name, an MCP client name, an account they
 # sign up), which agentic-framework-body reads in body.text.
+#
+# ARTEX's User-Agents are in agentic-attacks.yaml; agentic-artex-ua takes
+# the ones its model makes up beyond that list.
 
 rules:
+  - id: agentic-artex-ua
+    tags: [agentic, exploit]
+    title: ARTEX names itself in the User-Agent, whatever the role or version
+    # agentic-framework-ua lists the User-Agents seen so far; the model makes
+    # up new ones (artex-recon, artex-auth-pentest, artex-canary-...), and
+    # ArtExVerify counts versions. Emerging Threats takes "artex" anywhere
+    # (sid 2072926 to 2072930, 2026-12-08), to hunt with; this blocks, so
+    # only as a word of its own: "Cartex/1.0" and "smartex-agent" are other
+    # products, and after "/", "@" or "." or before "." it is part of a
+    # contact address (+https://www.artex.example/bot). An authorized test
+    # may send ARTEX-Assessment/1.0: anyone can, so it is blocked too.
+    when: >
+      [req.ua.lowerAscii()].exists(ua, ua.contains("artex")
+        && ua.matches('(^|[^a-z0-9./@])artex(verify)?([^a-z0-9.]|$)'))
+    action: block
+    report: [web_app_attack]
+
   - id: agentic-framework-ua-more
     tags: [agentic, exploit]
     title: User-Agent of an AI agent attack framework (BugTraceAI, RedAmon, T3MP3ST, AntiFox, LuaN1ao, Decepticon)
