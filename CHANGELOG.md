@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-22
+
 ### Fixed
 
 - Dashboard charts: *challenged* and *shadow rules would have blocked* were two grey broken lines nobody could tell apart, so the figures under the cursor seemed not to match the chart. Each line of *what the rules did* now has a colour of its own, told apart with colour blindness too, and only the shadow rules' is dashed. Pointing at a figure picks out its line.
@@ -3731,7 +3733,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.50.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.50.1...HEAD
+[0.50.1]: https://github.com/0x3e4/tempeh/compare/v0.50.0...v0.50.1
 [0.50.0]: https://github.com/0x3e4/tempeh/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/0x3e4/tempeh/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/0x3e4/tempeh/compare/v0.47.1...v0.48.0
