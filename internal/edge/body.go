@@ -79,6 +79,9 @@ func (s *Server) SetLimits(cfg *config.Config) {
 	for _, c := range cfg.Limits.SessionCookies {
 		cookies[c] = true
 	}
+	// The dashboard may be behind this edge: its login proxy's secret passes
+	// through on the way there, and is not to be kept.
+	s.Events.RedactHeader(cfg.Dashboard.ProxyProof.Header)
 	pages := &cfg.Pages
 	if pages.Texts.Title == "" { // a hand-made config without a theme
 		d := page.Defaults()

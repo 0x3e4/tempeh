@@ -13,9 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `policies/exploits.yaml`: rules for exploits seen in the wild, each blocking the published requests of one vulnerability until the software is patched. `iis-cookieless-path` (ASP.NET cookieless tokens with a path trick, CVE-2026-105519 and CVE-2026-142748), `nextjs-server-action-rce` (CVE-2026-75604), `vite-dev-server-rce` (CVE-2026-140097), `known-backdoor` (webshells on Citrix NetScaler, the RPC endpoint planted on Vite servers) and `java4shell-poc-ua` (CVE-2026-114938).
 - `ai-assistant-files` (block): a request at the web root for the files AI coding assistants keep there, with their tokens and MCP servers (`/.claude/.credentials.json`, `/.mcp.json`, `/.cursor/mcp.json`, …). Deeper paths, as a code browser has them, are left alone.
 - `agentic-framework-probes` also blocks the header `X-Cairn-Internal-Token` of the Rabbit/Cairn framework.
+- `dashboard.proxy_proof`: a secret the login proxy in front of the dashboard sends with every request, in `X-Dashboard-Proof` or a header you name. Without it a request gets 403, so whoever reaches the dashboard's port past the login, such as another container on its network, no longer gets in as an admin. Two secrets may be valid while you change them. `./setup.sh` offers it, on by default, and makes the secret in `config/dashboard-proof`; a dashboard set up before stays as it is until you set it or run `./setup.sh` again and say yes.
 
 ### Changed
 
+- Headers whose name contains `-proof` are redacted in decisions and logs, as those with `token` or `secret` in it are.
+- With `dashboard.auth` changed from `proxy` to `oidc` and reloaded, the dashboard answers nobody until tempeh is restarted. Until now it went on believing the login proxy's headers.
 - The screenshots in the README and the documentation show the dashboard as it is now: the new logo, the refreshed overview, top lists, decisions, page editor and swarms.
 - A new logo: the tempeh block drawn in three dimensions with beans on top, in the same tans and a dark brown outline. It replaces the old one in the README, the documentation, the dashboard and its sign-in, the built-in pages and their previews. The favicon has its own cut with fewer, larger beans, so it still reads at 16px.
 

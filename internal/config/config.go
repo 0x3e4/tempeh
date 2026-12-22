@@ -191,6 +191,10 @@ type Config struct {
 		// X-Forwarded-Groups (oauth2-proxy), Remote-Groups (Authelia), or
 		// TEMPEH_DASHBOARD_GROUPS_HEADER. Applied on reload.
 		GroupsHeader string `yaml:"groups_header"`
+		// ProxyProof is the secret the login proxy sends with every request
+		// (Auth "proxy"), so whoever reaches the listener past it gets
+		// nothing. Applied on reload.
+		ProxyProof DashboardProof `yaml:"proxy_proof"`
 		// Roles say who may do what, by group, user name, email address
 		// or subject (see Roles). Applied on reload.
 		Roles Roles `yaml:"roles"`
@@ -1472,6 +1476,9 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("dashboard.actions needs dashboard.hosts: the name the authenticating proxy forwards")
 	}
 	if err := c.checkDashboardAuth(); err != nil {
+		return nil, err
+	}
+	if err := c.loadDashboardProof(); err != nil {
 		return nil, err
 	}
 	if err := c.checkMCPServer(); err != nil {

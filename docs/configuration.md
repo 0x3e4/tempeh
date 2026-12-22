@@ -69,7 +69,7 @@ the restart.
 | **`logging`** | stderr level and format; outputs to syslog, GELF, JSON lines and Loki |
 | **`privacy`** | `addresses`: keep them, or pseudonymize them in what tempeh keeps, ships and shows (see [Privacy](privacy.md#privacy)) |
 | **`stats`** | retention, top-N size, which top-N tables go to Prometheus, hosts with stats of their own |
-| **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy or OpenID Connect, roles by group, and its actions, and its [MCP server](mcp-access-to-tempeh.md#mcp-access-to-tempeh), and the documentation it serves under `docs/` (`docs_dir`, `docs_url`) |
+| **`dashboard`** | listener for the built-in web dashboard (off by default), signing in through a login proxy (`proxy_proof`: [with a secret](signing-in-and-roles.md#the-login-proxys-secret)) or OpenID Connect, roles by group, and its actions, and its [MCP server](mcp-access-to-tempeh.md#mcp-access-to-tempeh), and the documentation it serves under `docs/` (`docs_dir`, `docs_url`) |
 | **`fail_open`** | let requests through on internal errors (default `true`) |
 
 ## Turning features off

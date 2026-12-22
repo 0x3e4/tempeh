@@ -763,6 +763,7 @@ func cmdRun(args []string) error {
 			eng.Swap(rs)
 			srv.SetLimits(fresh)
 			srv.Feeds.Update(fresh.Feeds.Lists)
+			logDashboardProof(log, dashAuth != nil, current.Load(), fresh)
 			current.Store(fresh)
 			cl.SetRouting(api.RoutingHash(fresh))
 			srv.Notifier.Configure(api.NotifyOptions(fresh, secrets.Values()))
@@ -1105,8 +1106,10 @@ func cmdRun(args []string) error {
 			if cfg.Dashboard.Roles.Empty() {
 				log.Warn("dashboard.roles names nobody: everyone the provider signs in may read, nobody may change anything")
 			}
+		} else if cfg.Dashboard.ProxyProof.SecretFile != "" {
+			log.Info("dashboard listening for the login proxy, which proves itself with a secret", "addr", ln.Addr().String(), "header", cfg.Dashboard.ProxyProof.Header)
 		} else {
-			log.Warn("dashboard listening without authentication; keep it behind an authenticating proxy", "addr", ln.Addr().String())
+			log.Warn("dashboard listening without authentication: whoever reaches it past your login proxy gets in too; set dashboard.proxy_proof", "addr", ln.Addr().String())
 		}
 		dashSrv := &http.Server{Handler: admin.DashboardHandler(), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
@@ -1194,6 +1197,20 @@ func attackSummary(srv *edge.Server) []string {
 	add("top rules", rep.Top[stats.Rules], text)
 	add("top blocked paths", rep.Top[stats.BlockedPaths], func(s string) string { return notify.Path(s, 60) })
 	return lines
+}
+
+// logDashboardProof says what a reload did to dashboard.proxy_proof, which
+// the start's log line named. oidc says that this process signs people in
+// itself, whatever the file says since.
+func logDashboardProof(log *slog.Logger, oidc bool, old, fresh *config.Config) {
+	was, is := old.Dashboard.ProxyProof, fresh.Dashboard.ProxyProof
+	switch {
+	case oidc || fresh.Dashboard.Listen == "" || fresh.Dashboard.Auth != "proxy":
+	case is.SecretFile == "" && (was.SecretFile != "" || old.Dashboard.Auth != "proxy"): // or back from an oidc no restart started
+		log.Warn("the dashboard runs without dashboard.proxy_proof now: whoever reaches the dashboard past your login proxy gets in too")
+	case is.SecretFile != "" && was.Header != is.Header:
+		log.Info("the dashboard asks the login proxy for its secret now", "header", is.Header)
+	}
 }
 
 // redactURL hides credentials in a URL for logging.

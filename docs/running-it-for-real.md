@@ -180,7 +180,8 @@ Events redact:
 - credentials in headers: those in `events.redact_headers`, and any whose
   name contains token, secret, password, apikey, auth, session, credential,
   signature, jwt, assertion or oidc-data (an identity proxy's
-  `Cf-Access-Jwt-Assertion`, `X-Amzn-Oidc-Data`);
+  `Cf-Access-Jwt-Assertion`, `X-Amzn-Oidc-Data`) or `-proof` (a proxy's
+  secret);
 - cookie values;
 - query parameters whose names look secret (`events.redact_query_params`),
   also inside URLs: a parameter that holds a URL (`to=`, `next=`), and the

@@ -145,6 +145,7 @@ type Log struct {
 	file        string // opt.File()
 	unlock      func() // releases the claim on file
 	redact      map[string]bool
+	redactToo   sync.Map // header names (string) RedactHeader added
 	redactQuery []string
 
 	mu sync.Mutex
@@ -395,6 +396,14 @@ func (l *Log) Record(ev Event) {
 	}
 }
 
+// RedactHeader keeps a header's values out from now on, beside
+// redact_headers: one a reload names, while the log stays open.
+func (l *Log) RedactHeader(name string) {
+	if l != nil && name != "" {
+		l.redactToo.Store(strings.ToLower(name), true)
+	}
+}
+
 // RedactURL is a path and query (or a URL) with the values of
 // redact_query_params redacted, as a decision keeps its query: for what
 // tempeh keeps besides decisions, such as the reports of browsers.
@@ -486,7 +495,10 @@ var SecretHeaderWords = []string{"token", "secret", "password", "passwd", "apike
 	"auth", "session", "credential", "signature",
 	// An identity proxy's signed word on who signed in: Cf-Access-Jwt-Assertion,
 	// X-Goog-Iap-Jwt-Assertion, X-Pomerium-Jwt-Assertion, X-Amzn-Oidc-Data.
-	"jwt", "assertion", "oidc-data", "oidc_data"}
+	"jwt", "assertion", "oidc-data", "oidc_data",
+	// A proxy's proof (proxy_proof, dashboard.proxy_proof), also while the
+	// proxy sends it already and tempeh is not told of it yet.
+	"-proof", "_proof"}
 
 // urlHeader reports whether a header value is a URL or path, such as a
 // Referer, whose query may carry what redactQuery hides.
@@ -531,10 +543,11 @@ func (l *Log) redacted(h map[string]string) map[string]string {
 			continue
 		}
 		k = truncate(k, maxShortBytes)
+		_, too := l.redactToo.Load(k)
 		switch {
 		case k == "cookie":
 			v = cookieNames(v)
-		case l.redact[k], containsAny(k, SecretHeaderWords), strings.HasSuffix(k, "-key") && k != "sec-websocket-key":
+		case l.redact[k], too, containsAny(k, SecretHeaderWords), strings.HasSuffix(k, "-key") && k != "sec-websocket-key":
 			v = "[redacted]"
 		case urlHeader(v) && strings.Contains(v, "?"):
 			v = redactURL(v, l.redactQuery, 0)

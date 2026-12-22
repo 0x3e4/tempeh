@@ -153,6 +153,11 @@ dashboard:
   # X-authentik-groups (Authentik), X-Forwarded-Groups (oauth2-proxy),
   # Remote-Groups (Authelia); or TEMPEH_DASHBOARD_GROUPS_HEADER.
   # groups_header: X-authentik-groups
+  # A secret the login proxy sends with every request, in X-Dashboard-Proof
+  # (header: another name): without it nobody gets in, so a container on the
+  # same network cannot go round the login. secret_file holds one, or two, one
+  # a line, while you change it (openssl rand -hex 32). Read on reload.
+  # proxy_proof: {secret_file: /run/secrets/dashboard-proof}
   # Who may do what, each entry with its kind: group:, user:, email: (OIDC,
   # an address not called unverified) or sub: (the provider's subject); case
   # does not count. An entry without a kind names any of them, and is warned
@@ -796,8 +801,8 @@ events:
   sample_allowed: 1.0        # fraction of clean allowed requests written to disk
   # Also redacted, always: headers whose name contains token, secret,
   # password, passwd, apikey, api-key, api_key, auth, session, credential,
-  # signature, jwt, assertion or oidc-data, and the query of a Referer (by
-  # redact_query_params).
+  # signature, jwt, assertion, oidc-data or -proof, and the query of a
+  # Referer (by redact_query_params).
   redact_headers: [authorization, proxy-authorization, x-api-key, x-auth-token, mcp-session-id, x-nf-sign, x-vercel-protection-bypass]
   # Query parameters whose name contains one of these words are stored as
   # "[redacted]" (reset tokens, OAuth codes, keys in URLs), also in a

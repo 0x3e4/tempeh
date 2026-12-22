@@ -106,6 +106,21 @@ func (a *API) DashboardHandler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store, no-transform") // no-transform: a CDN injects no scripts the CSP would refuse
+		// Before all else, the files that hold no data too: past the login
+		// proxy there is nothing to see.
+		if d := &a.Config().Dashboard; a.Auth == nil {
+			// A reload took up auth: oidc, which only a restart starts, and
+			// with it proxy_proof is gone: nobody gets in on a header's word
+			// until then.
+			if d.Auth == "oidc" {
+				http.Error(w, "dashboard.auth is oidc now: restart tempeh to sign in", http.StatusServiceUnavailable)
+				return
+			}
+			if !proven(r, d.ProxyProof) {
+				a.unproven(w, r, d.ProxyProof.Header)
+				return
+			}
+		}
 		if a.Auth != nil && strings.HasPrefix(r.URL.Path, "/auth/") {
 			signIn.ServeHTTP(w, r)
 			return

@@ -79,4 +79,52 @@ func (c *Config) checkDashboardAuth() error {
 	return nil
 }
 
+// DashboardProof is how the login proxy in front of the dashboard shows
+// that a request came through it: it sets Header to a secret. The listener
+// alone does not say so: behind a login proxy the dashboard takes its
+// headers' word, and without roles everyone is an admin, also a container
+// on the same network that never saw the proxy.
+type DashboardProof struct {
+	Header string `yaml:"header"` // default X-Dashboard-Proof
+	// SecretFile holds the secret, or two, one a line: the one in use and
+	// the next, while the proxy is changed over to it. Empty: no proof.
+	SecretFile string   `yaml:"secret_file"`
+	Secrets    []string `yaml:"-"` // from secret_file
+}
+
+// loadDashboardProof checks dashboard.proxy_proof and reads its secrets.
+func (c *Config) loadDashboardProof() error {
+	d := &c.Dashboard
+	p := &d.ProxyProof
+	switch {
+	case p.SecretFile == "" && p.Header == "":
+		return nil
+	case p.SecretFile == "":
+		return errors.New("dashboard.proxy_proof: secret_file is missing")
+	case d.Auth != "proxy":
+		return errors.New("dashboard.proxy_proof is for a login proxy (auth: proxy); with auth: oidc tempeh signs people in itself, so leave it out")
+	case p.Header == "":
+		p.Header = "X-Dashboard-Proof"
+	}
+	h, err := c.proofHeader(p.Header, "X-Dashboard-Proof")
+	if err != nil {
+		return fmt.Errorf("dashboard.proxy_proof.header: %w", err)
+	}
+	if strings.EqualFold(h, d.UserHeader) || strings.EqualFold(h, d.GroupsHeader) {
+		return fmt.Errorf("dashboard.proxy_proof.header: %s names the user or the groups already", p.Header)
+	}
+	for name, e := range c.ProxyProof {
+		// The edge takes its own proofs off before the upstream, and with
+		// them the dashboard's where it goes through the edge.
+		if strings.EqualFold(h, strings.TrimSpace(e.Header)) || strings.EqualFold(h, strings.TrimSpace(e.ClientHeader)) {
+			return fmt.Errorf("dashboard.proxy_proof.header: %s is proxy_proof.%s's already; name another", p.Header, name)
+		}
+	}
+	if p.Secrets, err = proofSecrets(p.SecretFile); err != nil {
+		return fmt.Errorf("dashboard.proxy_proof.secret_file: %w", err)
+	}
+	p.Header = h // redacted by the edge (SetLimits), on a reload too
+	return nil
+}
+
 func localHost(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }

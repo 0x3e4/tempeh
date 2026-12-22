@@ -411,8 +411,14 @@ yesno dashboard "Turn on the web dashboard? It has no login of its own: put your
 dash_actions=n
 dash_user=
 dash_host=
+dash_proof=n
 if [ "$dashboard" = y ]; then
   ask dash_host "The name you open it under (only that Host is answered)" "tempeh.example.com"
+  say ""
+  say "Your login proxy can prove itself with a secret in a header. Without it, whoever"
+  say "reaches the dashboard's port past the login, such as another container on its"
+  say "network, is let in too. setup.sh makes the secret and says where to set it."
+  yesno dash_proof "Require the login proxy's secret (X-Dashboard-Proof)?" y
   yesno dash_actions "May the dashboard change things (bans, rules, bypass)?" n
   if [ "$dash_actions" = y ]; then
     ask dash_user "Header your login proxy names the user in: X-authentik-username, X-Forwarded-User, ... (empty: none, changes are by \"dashboard\")" ""
@@ -490,7 +496,7 @@ else
 fi
 say "Site names:    ${hosts:-any}"
 [ "$redis" = none ] || say "Redis:         $redis"
-say "Dashboard:     $dashboard$( [ "$dashboard" = y ] && echo " ($dash_host)")"
+say "Dashboard:     $dashboard$( [ "$dashboard" = y ] && echo " ($dash_host)$( [ "$dash_proof" = y ] && echo ", only with the login proxy's secret")")"
 say "tempeh.yaml:   $( [ "$writecfg" = y ] && echo "config/tempeh/tempeh.yaml, tempeh writes changes into it" || echo "config/tempeh.yaml, read-only for tempeh")"
 say "GeoIP:         $geoip   kernel: $enforcer   alerts: $notify   monitoring: $monitoring"
 docs_where=
@@ -549,6 +555,12 @@ if [ "$dashboard" = y ]; then
   replace $cfg '  hosts: []               # e.g. [tempeh.example.com]' "  hosts: $(yaml_list "$dash_host")"
   if [ "$dash_actions" = y ]; then
     replace $cfg '  actions: false' '  actions: true'
+  fi
+  # The login proxy's secret stays as it is when setup.sh runs again.
+  if [ "$dash_proof" = y ]; then
+    replace $cfg '  # proxy_proof: {secret_file: /run/secrets/dashboard-proof}' '  proxy_proof: {secret_file: /run/secrets/dashboard-proof}  # setup.sh: config/dashboard-proof'
+    [ -s config/dashboard-proof ] || (umask 077; say "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" > config/dashboard-proof) # a line of its own: the next one goes below it
+    chmod 600 config/dashboard-proof 2>/dev/null || true # yours alone until tempeh gets it
   fi
 fi
 if [ "$geoip" = y ]; then
@@ -616,15 +628,20 @@ if [ "$(id -u)" = 0 ]; then _do=
 elif ! command -v sudo >/dev/null 2>&1; then _do=none
 elif [ -n "$defaults" ]; then _do="sudo -n" # no password prompt to wait on
 else _do=sudo; fi
-# The proof's secret: tempeh reads it, your group too (to give it to the
-# CDN), no one else.
-if [ "$proof" = y ]; then
-  if [ "$_do" = none ] || ! $_do chown "65532:$_g" config/cdn-proof 2>/dev/null || ! $_do chmod 0440 config/cdn-proof; then
-    say "setup: could not hand config/cdn-proof to tempeh (uid 65532). Run:"
-    say "  sudo chown 65532:$_g config/cdn-proof && sudo chmod 0440 config/cdn-proof"
+# The proofs' secrets: tempeh reads them, your group too (to give them to
+# the CDN and the login proxy), no one else.
+hand_over() {
+  case $(ls -ln "$1" | awk '{ print $1, $3, $4 }') in
+    -r--r-----*" 65532 $_g") return 0 ;; # an earlier run did
+  esac
+  if [ "$_do" = none ] || ! $_do chown "65532:$_g" "$1" 2>/dev/null || ! $_do chmod 0440 "$1"; then
+    say "setup: could not hand $1 to tempeh (uid 65532). Run:"
+    say "  sudo chown 65532:$_g $1 && sudo chmod 0440 $1"
     say "tempeh does not start until it can read it."
   fi
-fi
+}
+[ "$proof" = n ] || hand_over config/cdn-proof
+[ "$dash_proof" = n ] || hand_over config/dashboard-proof
 if [ "$writecfg" = y ]; then
   if [ "$_do" = none ] || ! $_do chown -R "65532:$_g" config/tempeh 2>/dev/null || ! $_do chmod 2770 config/tempeh || ! $_do chmod 0660 $cfg; then
     say "setup: could not hand config/tempeh/ to tempeh (uid 65532). Run:"
@@ -809,6 +826,7 @@ keep compose.yml
   say "    - tempeh-data:/data"
   [ -z "$certs" ] || say "    - $certs:/certs:ro"
   [ "$proof" = n ] || say "    - ./config/cdn-proof:/run/secrets/cdn-proof:ro # the CDN's proof; setup.sh made it"
+  [ "$dash_proof" = n ] || say "    - ./config/dashboard-proof:/run/secrets/dashboard-proof:ro # the login proxy's secret; setup.sh made it"
   say "  read_only: true"
   say "  cap_drop: [ALL]"
   say "  security_opt: [\"no-new-privileges:true\"]"
@@ -1022,6 +1040,16 @@ next "Watch the decisions:     docker compose exec $first tempeh ctl events"
 if [ "$dashboard" = y ]; then
   next "Point your login proxy for $dash_host at 127.0.0.1:9100 (the dashboard of $first),"
   say "   or at http://$first:9100 from a container on $( [ -n "$extnet" ] && echo "$extnet" || echo "tempeh's network")."
+  if [ "$dash_proof" = y ]; then
+    say "   Have it send X-Dashboard-Proof with the secret in config/dashboard-proof on"
+    say "   every request; until then the dashboard answers 403. How, for each proxy:"
+    say "   docs/signing-in-and-roles.md, \"The login proxy's secret\"."
+    [ "$mode" != 3 ] || say "   If it serves the dashboards of several hosts, give them all this secret: copy"
+    [ "$mode" != 3 ] || say "   config/dashboard-proof there before you run setup.sh."
+  else
+    say "   Whoever else reaches that port gets in without the login: keep other"
+    say "   containers off that network, or run setup.sh again and require the secret."
+  fi
 fi
 if [ "$workers" -gt 1 ]; then
   next "Update without downtime: scripts/rollout.sh"

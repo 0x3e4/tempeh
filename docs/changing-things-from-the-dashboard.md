@@ -29,7 +29,9 @@ capitalised: *Dashboard*.
 
 > [!IMPORTANT]
 > The header names, it does not authenticate. The proxy decides who gets
-> in, and must replace whatever a client sent in that header.
+> in, and must replace whatever a client sent in that header. Give it [a
+> secret](signing-in-and-roles.md#the-login-proxys-secret) to send, or
+> whoever reaches the port past it can write the header too.
 
 ## What the dashboard can change
 

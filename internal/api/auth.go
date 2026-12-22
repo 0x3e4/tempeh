@@ -186,6 +186,9 @@ func whoFrom(r *http.Request) who {
 func (a *API) identify(r *http.Request) (p who, signedIn bool) {
 	d := &a.Config().Dashboard
 	if a.Auth == nil {
+		if d.Auth == "oidc" || !proven(r, d.ProxyProof) {
+			return who{auth: "proxy"}, true // no name and no role: nothing it says counts
+		}
 		p.user = dashboardUser(r, d.UserHeader, d.DefaultUser)
 		var names []string
 		if d.UserHeader != "" && strings.TrimSpace(r.Header.Get(d.UserHeader)) != "" {
@@ -209,6 +212,43 @@ func (a *API) identify(r *http.Request) (p who, signedIn bool) {
 	}
 	names := asHeld(s.Names, s.Typed)
 	return who{user: s.User, role: roleFor(d.Roles, "oidc", names), auth: "oidc", names: names}, true
+}
+
+// proven reports whether a request carries the login proxy's secret, once
+// and alone, where dashboard.proxy_proof asks for one.
+func proven(r *http.Request, p config.DashboardProof) bool {
+	if p.SecretFile == "" {
+		return true
+	}
+	vs := r.Header.Values(p.Header)
+	if len(vs) != 1 {
+		return false
+	}
+	ok := 0
+	for _, s := range p.Secrets {
+		ok |= subtle.ConstantTimeCompare([]byte(vs[0]), []byte(s))
+	}
+	return ok == 1
+}
+
+// unproven refuses a dashboard request without the login proxy's secret and
+// says so on the audit stream, at most once a minute with how many there
+// were. Nobody signed in may read the answer, so it says no more than how
+// to set it right.
+func (a *API) unproven(w http.ResponseWriter, r *http.Request, header string) {
+	http.Error(w, "this request did not come through the login proxy: dashboard.proxy_proof asks it for a secret in "+
+		http.CanonicalHeaderKey(header), http.StatusForbidden)
+	n := a.unprovenN.Add(1)
+	now := time.Now().Unix()
+	last := a.unprovenAt.Load()
+	if now-last < 60 || !a.unprovenAt.CompareAndSwap(last, now) {
+		return
+	}
+	a.unprovenN.Store(0)
+	attrs := append([]any{logship.StreamKey, logship.StreamAudit, "action", r.Method + " " + r.URL.Path,
+		"status", http.StatusForbidden}, a.remote(r)...)
+	a.auditLog().Warn("dashboard: refused, without the login proxy's secret", append(attrs,
+		"had_secret", len(r.Header.Values(header)) > 0, "refused_since_last", n)...)
 }
 
 // splitGroups reads a proxy's groups header: Authentik separates them

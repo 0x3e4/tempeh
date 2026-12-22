@@ -29,7 +29,10 @@ What is in it:
   rules, hosts, routes, server states, bot rules, tokens, shared links,
   reloads. A change that failed is there too.
 - **Sign-ins and sign-outs** to the dashboard, refused ones with why.
-- **Refused requests:** a missing or wrong token, a role too small.
+- **Refused requests:** a missing or wrong token, a role too small, the
+  dashboard asked without the [login proxy's
+  secret](signing-in-and-roles.md#the-login-proxys-secret) (once a minute at
+  most, with how many).
 - **What tempeh did by itself:** repeat offenders banned, clients moved to
   the kernel blocklist, a response withheld, the scheduled Sigma sync when
   it changed the rules, a reload for `SIGHUP` or a changed file.

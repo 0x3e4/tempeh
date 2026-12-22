@@ -28,7 +28,8 @@ Each question has a default, which Enter takes. It asks about:
   proxy of yours in front), and the load balancer that follows;
 - your upstream and the Docker network it is on, the ports and the site
   names;
-- the dashboard, and whether tempeh writes its changes into
+- the dashboard, a secret for the login proxy in front of it, and whether
+  tempeh writes its changes into
   [tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml) (`config/tempeh/`, by default);
 - GeoIP, kernel blocking, alerts, and this documentation as a site of its
   own.

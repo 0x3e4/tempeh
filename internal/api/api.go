@@ -77,13 +77,15 @@ type API struct {
 	reverts   reverts      // route changes to the dashboard's own host, undone unless confirmed (routing.go)
 	patterns  patternCache // GET /v1/patterns of the last minute (patterns.go)
 	refusedAt atomic.Int64 // unix seconds of that line
-	Version   string       // of this binary
-	Edge      *edge.Server
-	Token     string // full access
-	ReadToken string // GET endpoints only (dashboards); optional
-	Reload    func() (*config.Diagnostics, error)
-	Config    func() *config.Config // the configuration currently in effect
-	Modes     *state.RuleModes
+	// The same for dashboard requests without dashboard.proxy_proof.
+	unprovenN, unprovenAt atomic.Int64
+	Version               string // of this binary
+	Edge                  *edge.Server
+	Token                 string // full access
+	ReadToken             string // GET endpoints only (dashboards); optional
+	Reload                func() (*config.Diagnostics, error)
+	Config                func() *config.Config // the configuration currently in effect
+	Modes                 *state.RuleModes
 	// Exceptions are the rule exceptions made on the dashboard where
 	// tempeh.yaml is not written (rule_exceptions is where it is).
 	Exceptions *state.Exceptions

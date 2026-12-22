@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -156,34 +157,15 @@ func (c *Config) loadProxyProof() error {
 		if !slices.ContainsFunc(c.TrustedProxies, func(s string) bool { return strings.EqualFold(strings.TrimSpace(s), n) }) {
 			return fmt.Errorf("proxy_proof.%s: %s is not in trusted_proxies", name, n)
 		}
-		h := strings.ToLower(strings.TrimSpace(p.Header))
-		switch {
-		case !validHeaderName(h) || strings.Contains(h, "_"):
-			return fmt.Errorf("proxy_proof.%s.header: %q is not a header name (spelled with \"-\", never \"_\")", name, p.Header)
-		case len(h) > 128:
-			return fmt.Errorf("proxy_proof.%s.header: at most 128 characters", name)
-		case slices.Contains(proofHeadersRefused, h) || slices.ContainsFunc(proofPrefixesRefused, func(p string) bool { return strings.HasPrefix(h, p) }) ||
-			strings.EqualFold(h, c.JA4Header) || strings.EqualFold(h, c.GeoIP.Header):
-			return fmt.Errorf("proxy_proof.%s.header: %s carries something else; name a header of its own, such as X-Origin-Proof", name, p.Header)
+		h, err := c.proofHeader(p.Header, "X-Origin-Proof")
+		if err != nil {
+			return fmt.Errorf("proxy_proof.%s.header: %w", name, err)
 		}
 		if p.SecretFile == "" {
 			return fmt.Errorf("proxy_proof.%s: secret_file is missing", name)
 		}
-		data, err := os.ReadFile(p.SecretFile)
-		if err != nil {
+		if p.Secrets, err = proofSecrets(p.SecretFile); err != nil {
 			return fmt.Errorf("proxy_proof.%s.secret_file: %w", name, err)
-		}
-		p.Secrets = nil
-		for _, l := range strings.Split(string(data), "\n") {
-			if l = strings.TrimSpace(l); l != "" {
-				p.Secrets = append(p.Secrets, l)
-			}
-		}
-		switch {
-		case len(p.Secrets) == 0 || len(p.Secrets) > 2:
-			return fmt.Errorf("proxy_proof.%s.secret_file: one secret a line, one or two of them", name)
-		case slices.ContainsFunc(p.Secrets, func(s string) bool { return len(s) < minProofSecret }):
-			return fmt.Errorf("proxy_proof.%s.secret_file: a secret of %d characters at least (openssl rand -hex 32)", name, minProofSecret)
 		}
 		ch := strings.ToLower(strings.TrimSpace(p.ClientHeader))
 		switch {
@@ -208,6 +190,44 @@ func (c *Config) loadProxyProof() error {
 	}
 	c.ProxyProof = out
 	return nil
+}
+
+// proofHeader checks the header a proof's secret comes in and returns it in
+// lower case; example is a name to suggest.
+func (c *Config) proofHeader(name, example string) (string, error) {
+	h := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case !validHeaderName(h) || strings.Contains(h, "_"):
+		return "", fmt.Errorf("%q is not a header name (spelled with \"-\", never \"_\")", name)
+	case len(h) > 128:
+		return "", errors.New("at most 128 characters")
+	case slices.Contains(proofHeadersRefused, h) || slices.ContainsFunc(proofPrefixesRefused, func(p string) bool { return strings.HasPrefix(h, p) }) ||
+		strings.EqualFold(h, c.JA4Header) || strings.EqualFold(h, c.GeoIP.Header):
+		return "", fmt.Errorf("%s carries something else; name a header of its own, such as %s", name, example)
+	}
+	return h, nil
+}
+
+// proofSecrets reads a proof's secret_file: one secret a line, the one in
+// use and, while it is changed, the next.
+func proofSecrets(file string) ([]string, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	var secrets []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			secrets = append(secrets, l)
+		}
+	}
+	switch {
+	case len(secrets) == 0 || len(secrets) > 2:
+		return nil, errors.New("one secret a line, one or two of them")
+	case slices.ContainsFunc(secrets, func(s string) bool { return len(s) < minProofSecret }):
+		return nil, fmt.Errorf("a secret of %d characters at least (openssl rand -hex 32)", minProofSecret)
+	}
+	return secrets, nil
 }
 
 // Proof is proxy_proof for the named proxy name ("cloudflare").
