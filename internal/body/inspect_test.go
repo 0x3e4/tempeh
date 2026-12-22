@@ -394,9 +394,13 @@ func TestMultipartParsersApart(t *testing.T) {
 	// After the closing boundary only PHP reads on, as it does: lenient,
 	// but what it finds still counts.
 	for name, c := range map[string]struct{ epilogue, limit string }{
-		"empty line":    {"\r\n", ""},
-		"text":          {"the end\r\n", ""},
-		"a hidden part": {"Content-Disposition: form-data; name=\"role\"\r\n\r\nx", "deny_fields"},
+		"empty line":      {"\r\n", ""},
+		"text":            {"the end\r\n", ""},
+		"a hidden part":   {"Content-Disposition: form-data; name=\"role\"\r\n\r\nx", "deny_fields"},
+		"space after =":   {"Content-Disposition: form-data; name= \"role\"\r\n\r\nx", "deny_fields"},
+		"single quotes":   {"Content-Disposition: form-data; name='role'\r\n\r\nx", "deny_fields"},
+		"odd before it":   {"Content-Disposition: form-data; x\"y\"=1; name=role\r\n\r\nx", "deny_fields"},
+		"quote before it": {"Content-Disposition: form-data; x=a\"b\"; name=role\r\n\r\nx", "deny_fields"},
 	} {
 		body := "--XyZ\r\nContent-Disposition: form-data; name=\"ok\"\r\n\r\nv\r\n--XyZ--\r\n" + c.epilogue
 		got := ""

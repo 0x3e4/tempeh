@@ -701,9 +701,16 @@ type disp struct {
 // last occurrence of a parameter wins, keys compared without case (ASCII
 // only, as strcasecmp). It notes what others read otherwise: name* in
 // any charset (Werkzeug), a parameter given twice (busboy takes the
-// first), a key with white space in it.
+// first), a key with white space in it. What is odd is read as PHP does
+// all the same: after the closing boundary nothing is refused for it, and
+// the name must still count.
 func disposition(cd string) disp {
 	var d disp
+	note := func(why string) {
+		if d.odd == "" {
+			d.odd = why
+		}
+	}
 	names, files := 0, 0
 	for cd != "" {
 		var pair string
@@ -718,33 +725,21 @@ func disposition(cd string) disp {
 		// more of the name to PHP, more parameters to Werkzeug. A quote can
 		// hide only a ; or a =, neither of which a token holds.
 		if !tokenOnly(key) {
-			if d.odd == "" {
-				d.odd = "a parameter name that is no token"
-			}
-			continue
+			note("a parameter name that is no token")
 		}
 		if quotesApart(value) {
-			if d.odd == "" {
-				d.odd = "quotes the parsers end apart"
-			}
-			continue
+			note("quotes the parsers end apart")
 		}
 		// Werkzeug wants the value right after the =: name= "x" is no
 		// parameter to it, and a file is a value.
 		if value != "" && isSpace(value[0]) {
-			if d.odd == "" {
-				d.odd = "white space after a parameter's ="
-			}
-			continue
+			note("white space after a parameter's =")
 		}
 		// PHP quotes with ', Werkzeug and Go do not: a ; or a parameter
 		// inside is another to them. An RFC 2231 value (utf-8''a.txt)
 		// holds two, and nothing PHP would read as more.
 		if strings.Contains(k, "*") && strings.ContainsAny(value, ";\"") || !strings.Contains(k, "*") && singleQuote(pair) {
-			if d.odd == "" {
-				d.odd = "a single quote outside double quotes"
-			}
-			continue
+			note("a single quote outside double quotes")
 		}
 		switch {
 		case asciiFoldEqual(key, "name"):
