@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-22
+
 ### Added
 
 - [Rules from the nodes](docs/subscribing-to-rules.md#rules-from-the-nodes) (`rule_hub.inbox`, off by default): one of your tempehs can send a rule of its own up to the one that shares its rules. It shows what goes out first, and sends nothing that names a host, address or secret of its own. At the hub the rule waits until an admin takes it, then it reaches the others like any rule there. On the *Rules* page, with `tempeh ctl rule-sources send` and `tempeh ctl rule-hub show|take|reject`, or through `/v1/rule-hub/inbox`.
@@ -3769,7 +3771,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.52.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.53.0...HEAD
+[0.53.0]: https://github.com/0x3e4/tempeh/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/0x3e4/tempeh/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/0x3e4/tempeh/compare/v0.50.1...v0.51.0
 [0.50.1]: https://github.com/0x3e4/tempeh/compare/v0.50.0...v0.50.1
