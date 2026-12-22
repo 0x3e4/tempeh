@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-22
+
 ### Added
 
 - [How tempeh compares](docs/comparison.md): tempeh next to CrowdSec, BunkerWeb, SafeLine, Anubis, Coraza with the OWASP CRS, and Cloudflare, with a source for every value, what is free and what is paid, and what the others do better.
@@ -3747,7 +3749,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.50.1...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.51.0...HEAD
+[0.51.0]: https://github.com/0x3e4/tempeh/compare/v0.50.1...v0.51.0
 [0.50.1]: https://github.com/0x3e4/tempeh/compare/v0.50.0...v0.50.1
 [0.50.0]: https://github.com/0x3e4/tempeh/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/0x3e4/tempeh/compare/v0.48.0...v0.49.0
