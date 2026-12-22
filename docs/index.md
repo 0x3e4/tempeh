@@ -71,9 +71,13 @@ does their story add up?"** Its design follows from that:
   patterns. They buy time; they don't fix the vulnerable service.
 - **Not a payload-matching WAF for bodies.** tempeh checks the shape of
   form, multipart, JSON and XML bodies (size, field names, nesting, part
-  headers, DTDs) as they stream, and rules see the field names. It does not
-  search body values for attack strings; SQL injection inside a JSON value
-  is the application's to handle.
+  headers, DTDs) as they stream, and rules see the field names. A few
+  rules know single exploits by their markers in a body's first 4 KB, but
+  nothing scans body values for SQL injection or XSS: that is the
+  application's to handle.
+
+How it compares with CrowdSec, BunkerWeb, SafeLine, Anubis, Coraza and
+Cloudflare, and where they are ahead: [How tempeh compares](comparison.md#how-tempeh-compares).
 
 ### Where it's going
 

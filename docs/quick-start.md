@@ -53,6 +53,10 @@ docker compose exec tempeh-a tempeh ctl why <request-id>
 scripts/rollout.sh --build       # later: rebuild and update the workers one at a time, without downtime
 ```
 
+Before you run `setup.sh` in the same folder, remove the example and its
+data with `docker compose down -v`: it holds the same ports, and its bans
+would carry over.
+
 [Default endpoints](#default-endpoints) lists where everything answers, and
 [Optional profiles](#optional-profiles) adds monitoring, kernel blocking,
 alerts and these docs.
@@ -77,8 +81,9 @@ curl http://127.0.0.1:9000/healthz
 Then send some traffic through it and look at what tempeh decided:
 
 - `scripts/demo.sh` sends normal and malicious requests and prints the
-  status code of each. It takes another base URL as its argument; the
-  default is `http://localhost:8080`.
+  status code of each. It goes to `http://localhost:8080`, the example
+  stack. For a setup of `setup.sh` give it your address, such as
+  `scripts/demo.sh http://localhost` for port 80.
 - `tempeh ctl events` lists the decisions. Either worker shows every
   decision; see [Several workers](several-workers-updates-without-downtime.md#several-workers-updates-without-downtime).
 - `tempeh ctl why <request-id>` explains one. A refused request names its
@@ -115,6 +120,9 @@ in [How a decision is made](how-a-decision-is-made.md#how-a-decision-is-made), a
 | `docs` | this documentation as a site of its own, at http://127.0.0.1:8000 (the dashboard has it under `docs/` anyway) | `docker compose --profile docs up -d --build` |
 
 ## Default endpoints
+
+These are the example stack's. `setup.sh` suggests ports 80 and 443, and a
+single instance there is called `tempeh`.
 
 | Service | URL |
 | --- | --- |

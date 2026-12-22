@@ -7,8 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [How tempeh compares](docs/comparison.md): tempeh next to CrowdSec, BunkerWeb, SafeLine, Anubis, Coraza with the OWASP CRS, and Cloudflare, with a source for every value and what the others do better.
+
+### Changed
+
+- The README shows more at a glance: screenshots, a quick start, the architecture, the highlights and the comparison.
+
 ### Fixed
 
+- Documentation: `scripts/demo.sh` and the endpoints of the quick start hold for the example stack; after `setup.sh` the ports are 80 and 443, and it now says so. *What tempeh is not* names the few rules that do read markers in a body.
 - The documentation image builds from a checkout on Windows: with `mkdocs.yml` in CRLF it failed with *is not in mkdocs.yml's nav*. The repository now checks out with LF on every machine (`.gitattributes`), so scripts and rule files go into the images as they are committed.
 
 ## [0.50.1] - 2026-12-22

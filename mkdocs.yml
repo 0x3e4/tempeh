@@ -123,6 +123,7 @@ nav:
       - privacy.md
       - cli.md
   - Project:
+      - comparison.md
       - project-layout.md
       - development.md
       - tech-stack.md
