@@ -184,7 +184,9 @@ detection:
 Sigma rules match field names (`body.field`) in the first 64 KiB. CEL
 rules also read values in `body.text`, the start of the body as text (a
 form's decoded, a compressed body inflated), which tempeh keeps nowhere
-([Policy variables](policies-cel.md#policy-variables)).
+([Policy variables](policies-cel.md#policy-variables)). `body.sqli` and
+`body.xss` name the fields whose values read as SQL or as active HTML
+([Injection in values](policies-cel.md#injection-in-values)).
 
 The limits above cover the whole body.
 

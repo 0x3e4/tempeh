@@ -106,6 +106,9 @@ func Write(w io.Writer, e *events.Event) {
 		}
 		fmt.Fprintf(w, "  signals: %s\n", Clean(strings.Join(notes, "; ")))
 	}
+	if notes := engine.InjectionNotes(r.QuerySQLi, r.QueryXSS); len(notes) > 0 {
+		fmt.Fprintf(w, "  query parameters: %s\n", Clean(strings.Join(notes, ", ")))
+	}
 	if b := r.Body.Summary(); b != "" {
 		fmt.Fprintf(w, "  body: %s\n", Clean(b))
 	}

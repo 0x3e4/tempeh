@@ -113,6 +113,7 @@ func counterFor(file string, s *Spec, window time.Duration) *rateCounter {
 type rateRule struct {
 	limit   int
 	by      cel.Program // nil: the client
+	inputs  inputs      // what by reads
 	counter *rateCounter
 }
 
@@ -137,14 +138,15 @@ func compileRate(s *Spec, file string) (*rateRule, error) {
 		// A key is kept for as long as the table has room, a short one as
 		// it is: of a body (a password in a sign-in form) that would be
 		// more than the rules' alone.
-		if readsBodyText(readPaths(ast.NativeRep().Expr())) {
+		paths := readPaths(ast.NativeRep().Expr())
+		if readsBodyText(paths) {
 			return nil, fmt.Errorf("%s: rate.by cannot read body.text: its keys are kept", s.ID)
 		}
 		prg, err := env.Program(ast, cel.CostLimit(costLimit), cel.EvalOptions(cel.OptOptimize))
 		if err != nil {
 			return nil, fmt.Errorf("%s: rate.by: %w", s.ID, err)
 		}
-		out.by = prg
+		out.by, out.inputs = prg, inputsOf(paths)
 	}
 	return out, nil
 }
@@ -166,7 +168,7 @@ func clientKey(ip string) string {
 func (r *rateRule) over(req *engine.Request) (bool, error) {
 	key := clientKey(req.ClientIP)
 	if r.by != nil {
-		out, _, err := r.by.Eval(req.Activation())
+		out, _, err := r.by.Eval(r.inputs.vars(req))
 		if err != nil {
 			return false, err
 		}

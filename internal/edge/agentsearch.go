@@ -50,7 +50,8 @@ func (s *Server) searchPageAllowed(rc *reqCtx, page string) bool {
 	probe := rc.req.Snapshot()
 	probe.DryRun = true
 	probe.Method = http.MethodGet
-	probe.Path, probe.Query = u.EscapedPath(), u.RawQuery
+	probe.Path = u.EscapedPath()
+	probe.SetQuery(u.RawQuery)
 	if probe.Path == "" {
 		probe.Path = "/"
 	}

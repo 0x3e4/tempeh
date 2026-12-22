@@ -29,25 +29,27 @@ func (in *Inspector) json(p []byte) {
 			if !in.escape {
 				j := bytes.IndexAny(p[i:], `"\`)
 				if j < 0 {
-					in.keyBytes(p[i:])
+					in.stringBytes(p[i:])
 					return
 				}
-				in.keyBytes(p[i : i+j])
+				in.stringBytes(p[i : i+j])
 				i += j
 			} else {
 				in.escape = false
-				in.keyBytes(p[i : i+1])
+				in.stringBytes(p[i : i+1])
 				continue
 			}
 			if p[i] == '\\' {
 				in.escape = true
-				in.keyBytes(p[i : i+1])
+				in.stringBytes(p[i : i+1])
 				continue
 			}
 			in.inString = false
 			if in.inKey {
 				in.inKey = false
 				in.endKey()
+			} else {
+				in.endValue()
 			}
 			continue
 		}
@@ -57,14 +59,28 @@ func (in *Inspector) json(p []byte) {
 			if in.expectKey {
 				in.inKey, in.expectKey = true, false
 				in.name = in.name[:0]
+			} else {
+				in.inScalar = true
 			}
 		case '{', '[':
+			if in.values && len(in.keys) == len(in.stack) && len(in.keys) < maxKeyLevels {
+				if in.secret == 0 && in.found.Password(in.key()) {
+					in.secret = len(in.stack) + 1
+				}
+				in.keys = append(in.keys, in.key()) // a list's values are under its key
+			}
 			in.stack = append(in.stack, c)
 			in.nest(len(in.stack), "JSON")
 			in.expectKey = c == '{'
 		case '}', ']':
 			if len(in.stack) > 0 {
 				in.stack = in.stack[:len(in.stack)-1]
+			}
+			if len(in.keys) > len(in.stack) {
+				in.keys = in.keys[:len(in.stack)]
+			}
+			if in.secret > len(in.stack) {
+				in.secret = 0
 			}
 			in.expectKey = false
 		case ',':
@@ -75,10 +91,22 @@ func (in *Inspector) json(p []byte) {
 	}
 }
 
-func (in *Inspector) keyBytes(b []byte) {
-	if in.inKey && in.err == nil {
+func (in *Inspector) stringBytes(b []byte) {
+	switch {
+	case in.err != nil:
+	case in.inKey:
 		in.appendName(b)
+	default:
+		in.valueBytes(b)
 	}
+}
+
+// key is the key the JSON value at hand is under.
+func (in *Inspector) key() string {
+	if len(in.keys) == 0 {
+		return ""
+	}
+	return in.keys[len(in.keys)-1]
 }
 
 func (in *Inspector) endKey() {
@@ -88,6 +116,9 @@ func (in *Inspector) endKey() {
 		key = string(raw)
 	}
 	in.name = in.name[:0]
+	if n := len(in.keys); n > 0 && n == len(in.stack) {
+		in.keys[n-1] = key
+	}
 	in.field(key, false)
 }
 
@@ -320,6 +351,12 @@ func (f *inflater) write(p []byte) {
 	f.in.Add(int64(len(p)))
 	f.pw.Write(p) // fails once the goroutine stopped; nothing left to inspect then
 }
+
+// settle waits until the goroutine is done with what was written, so that
+// what was seen of a body does not depend on timing: an empty write to the
+// pipe returns once it comes for more. (The decompressor may still hold up
+// to 32 KB back.) Once per body: gzip gives up after a hundred empty reads.
+func (f *inflater) settle() { f.pw.Write(nil) }
 
 // close ends the compressed stream and waits for the goroutine.
 func (f *inflater) close() {

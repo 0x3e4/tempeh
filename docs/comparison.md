@@ -36,7 +36,7 @@ carries in its body is mostly not its subject.
 | **4. Fingerprints in rules** | JA4 (QUIC too), HTTP/2, header order | JA3/JA4 not documented; a JA4H helper in the code | Not documented | JA4 | JA4H only | Not documented | JA3 and JA4, Enterprise with Bot Management |
 | **5. Behaviour over time** | Decaying reputation per client, network and swarm; the rules for swarms and networks start in shadow | Scenarios over many events | Bans after repeated error codes | Rate limits; the challenge weighs reputation and behaviour | Mostly per request; honeypot hits add weight | Per transaction; Coraza keeps no state between requests yet | Rate limits on all plans; bot score on Enterprise with Bot Management |
 | **6. Rules** | CEL and Sigma, signed subscriptions | YAML scenarios and WAF rules, large community Hub; Sigma converter (work in progress) | ModSecurity rules, CRS plugins | Built in the UI | YAML with CEL expressions | ModSecurity rules, CRS plugins | Own rules language |
-| **7. Attack strings in bodies** | **No** general scan: the body's shape, field names, and a few known exploits by their markers in the first 4 KB | Yes: own rules, libinjection, CRS | Yes: CRS 4, on by default | Yes: own semantic engine | Not documented | Yes: CRS | Yes: CRS and managed rules from Pro, a small set on Free |
+| **7. Attack strings in bodies** | As a sign, not a filter: libinjection on form, JSON and query values adds points (rules start in shadow); a few known exploits by their markers | Yes: own rules, libinjection, CRS | Yes: CRS 4, on by default | Yes: own semantic engine | Not documented | Yes: CRS | Yes: CRS and managed rules from Pro, a small set on Free |
 | **8. Verified bots, AI crawlers** | IP lists, reverse DNS, Web Bot Auth; AI crawlers told apart by purpose and held to robots.txt | IP lists or reverse DNS, AI bots too | Reverse DNS for search engines; robots.txt lists for AI | IP lists of four search engines | IP lists or reverse DNS; blocks AI crawlers by default | CRS plugin for ModSecurity (needs Lua) | IP lists, reverse DNS, Web Bot Auth; AI crawler policies on all plans |
 | **9. Challenges** | Proof of work, a wait without JavaScript, Privacy Pass | Proof of work with browser fingerprint; reCAPTCHA, hCaptcha, Turnstile | Cookie, proof of work, own captcha, reCAPTCHA, hCaptcha, Turnstile and more | Browser check with captcha | Proof of work, meta refresh without JavaScript | None built in | Managed and interactive challenges, Turnstile |
 | **10. Blocks in the kernel** | nftables, own enforcer (optional) | nftables, iptables, ipset, pf | Through a plugin (needs SysWarden) | Not documented | Not documented | Not documented | At its edge, not on your host |
@@ -73,8 +73,11 @@ Grafana remains. The engine itself works without the Console.
 
 - **Payload inspection.** The CRS is a mature, publicly tested rule set
   against SQL injection, XSS and the like, and BunkerWeb, CrowdSec and Coraza
-  run it. SafeLine has an engine of its own for it. tempeh has nothing
-  comparable for bodies, only rules for single exploits.
+  run it. SafeLine has an engine of its own for it. tempeh only asks
+  libinjection, one of the CRS's own tools, about SQL and scripts in values,
+  and counts the answer as points. It has nothing for command injection, path
+  traversal in bodies or the CRS's other classes, and filler in front of an
+  attack gets past it.
 - **Shared intelligence.** CrowdSec's blocklist comes from its users, and
   Cloudflare learns from its whole network. tempeh knows what it saw itself
   and what public lists say.
@@ -114,7 +117,7 @@ Read on 2026-12-22.
 - **Row 4:** [`internal/fingerprint`](../internal/fingerprint), [Policies](policies-cel.md#policies-cel)
 - **Row 5:** [`internal/state`](../internal/state), [`internal/swarm`](../internal/swarm), [Swarms](swarms.md#the-default-swarm-rules)
 - **Row 6:** [`internal/policy`](../internal/policy), [`internal/sigma`](../internal/sigma), [`internal/rulesource`](../internal/rulesource)
-- **Row 7:** [`internal/body`](../internal/body), [`policies/exploits.yaml`](../policies/exploits.yaml), [`policies/agentic-frameworks.yaml`](../policies/agentic-frameworks.yaml), [Request bodies](request-bodies.md#request-bodies)
+- **Row 7:** [`internal/body`](../internal/body), [`internal/engine/injection.go`](../internal/engine/injection.go), [`policies/injection.yaml`](../policies/injection.yaml), [`policies/exploits.yaml`](../policies/exploits.yaml), [`policies/agentic-frameworks.yaml`](../policies/agentic-frameworks.yaml), [Request bodies](request-bodies.md#request-bodies)
 - **Row 8:** [`internal/verify`](../internal/verify), [`internal/robots`](../internal/robots), [`policies/default.yaml`](../policies/default.yaml)
 - **Row 9:** [`internal/edge/challenge.go`](../internal/edge/challenge.go), [`internal/privacypass`](../internal/privacypass)
 - **Row 10:** [`internal/kernel`](../internal/kernel)

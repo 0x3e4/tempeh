@@ -35,6 +35,9 @@ keeps its own license:
   [`scripts/countrymask.go`](../scripts/countrymask.go) into
   [`internal/api/dashboard/countries.js`](../internal/api/dashboard/countries.js)
   and, finer for zooming in, `world-1.js` and `world-05.js`.
+- **libinjection:** SQL and scripts in values are found by
+  [libinjection-go](https://github.com/corazawaf/libinjection-go), the Go
+  port of Nick Galbreath's libinjection (BSD 3-Clause).
 - **GeoIP:** country lookups use
   [maxminddb-golang](https://github.com/oschwald/maxminddb-golang) (ISC). No
   database ships with tempeh; DB-IP's Lite databases require attribution

@@ -318,6 +318,7 @@ func (a *API) probe(raw string, rule engine.Rule, status int) (*Probe, error) {
 			length = -1
 		}
 		in := body.NewInspector(h, length, lim)
+		in.CheckValues() // for the draft, whatever the rules in use read
 		in.Write(data)
 		in.Close()
 		req.Body, violation = in.Info(), in.Err()

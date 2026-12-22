@@ -3376,6 +3376,7 @@
     if (r.h1 && r.h1.present) {
       facts.push(["h1", clean(r.h1.fingerprint) + ", " + tr("headers {list}", { list: clean((r.h1.header_order || []).join(", ")) })]);
     }
+    facts.push(...queryFact(r));
     if (r.body && r.body.type) {
       facts.push([tr("body"), clean(bodySummary(r.body))]);
     }
@@ -8960,6 +8961,15 @@
   // n with one or many, each a tr() text with {n}: plural(3, tr("{n} file"), tr("{n} files")).
   const plural = (n, one, many) => (n === 1 ? one : many).replace("{n}", fmt(n));
 
+  // Where values read as an injection: names only, the values are not kept.
+  function injections(sqli, xss) {
+    const parts = [];
+    if (sqli) parts.push(tr("SQL in {names}", { names: sqli.join(", ") }));
+    if (xss) parts.push(tr("active HTML in {names}", { names: xss.join(", ") }));
+    return parts;
+  }
+  const queryFact = (r) => (r.query_sqli || r.query_xss ? [[tr("query parameters"), clean(injections(r.query_sqli, r.query_xss).join(", "))]] : []);
+
   // The request body as tempeh inspected it, in one line.
   function bodySummary(b) {
     const parts = [b.type, b.length === -1 ? tr("no Content-Length") : plural(b.length || 0, tr("{n} byte"), tr("{n} bytes"))];
@@ -8970,6 +8980,7 @@
     if (b.files) parts.push(plural(b.files, tr("{n} file"), tr("{n} files")));
     if (b.depth) parts.push(tr("nesting {depth}", { depth: b.depth }));
     if (b.part_headers) parts.push(plural(b.part_headers, tr("{n} header line in a part"), tr("{n} header lines in a part")));
+    parts.push(...injections(b.sqli, b.xss));
     if (!b.complete) parts.push(tr("not inspected to the end"));
     return parts.join(", ");
   }
@@ -9167,6 +9178,7 @@
       facts.push([tr("headers"), el("span", { class: "headers" }, hs.map((k) => el("span", { class: "header" + (readHeaders.has(k) ? " is-read" : "") },
         el("span", { class: "read__name" }, clean(k) + ":"), " ", readHeaders.has(k) ? el("mark", { class: "read__value" }, clean(r.headers[k])) : clean(r.headers[k]))))]);
     }
+    facts.push(...queryFact(r));
     if (r.body && r.body.type) facts.push([tr("body"), clean(bodySummary(r.body))]);
     // As the trace says them: the country with its flag, then the network.
     if (c.country) facts.push([tr("country"), country(c.country, true)]);
@@ -9193,6 +9205,7 @@
       [tr("client"), clean(shown("category", (r.client || {}).category) + ((r.client || {}).ua_family ? ", " + r.client.ua_family : ""))],
     ];
     if (withRule && p.reads && p.reads.length) facts.splice(1, 0, [tr("the rule read"), readsLine(p.reads)]);
+    facts.push(...queryFact(r));
     if (r.body && r.body.type) facts.push([tr("body"), clean(bodySummary(r.body))]);
     const would = trn("With the loaded rules, tempeh would {action} it, score {score}.", { action: el("span", { class: "act-" + d.action }, shown("does", d.action)), score: String(d.score) });
     return el("div", { class: "well" },

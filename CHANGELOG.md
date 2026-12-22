@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - [How tempeh compares](docs/comparison.md): tempeh next to CrowdSec, BunkerWeb, SafeLine, Anubis, Coraza with the OWASP CRS, and Cloudflare, with a source for every value, what is free and what is paid, and what the others do better.
+- SQL and active HTML in values: `body.sqli`, `body.xss`, `req.sqli` and `req.xss` name the form fields, JSON keys and query parameters whose value libinjection takes for an injection. They hold names, not values, and are in the decision, on the dashboard, in `simulate` and the rule tester. Fields named like a password are not looked at. Four rules in `policies/injection.yaml` make points of them, all in shadow at first: `sql-in-value` (25), `html-in-value` (15), `injection-from-script` (30) and `injection-repeated` (30). A sign, not a filter: see docs/policies-cel.md.
 
 ### Changed
 

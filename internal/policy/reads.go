@@ -160,7 +160,7 @@ func (r *rule) Reads(req *engine.Request) []engine.Read {
 	if len(r.paths) == 0 {
 		return nil
 	}
-	vars := req.Activation()
+	vars := r.inputs.vars(req)
 	out := make([]engine.Read, 0, len(r.paths))
 	for _, p := range r.paths {
 		v, ok := p.value(vars)
@@ -297,11 +297,15 @@ func Warnings(er engine.Rule) []string {
 }
 
 // HistoryWarnings is Warnings, for a test against recorded requests:
-// none of them kept its body's text.
+// none of them kept its body's text, and its values were looked at only
+// while a rule asked.
 func HistoryWarnings(er engine.Rule) []string {
 	ws := Warnings(er)
 	if r, ok := er.(*rule); ok && r.readsBody {
 		ws = append(append([]string{}, ws...), "reads body.text, which no recorded request keeps: it is empty in each of them, so paste a request with its body to test that part")
+	}
+	if r, ok := er.(*rule); ok && r.ReadsBodyValues() {
+		ws = append(append([]string{}, ws...), "reads body.sqli or body.xss, which a recorded request has only if a rule in use read them when it came")
 	}
 	return ws
 }

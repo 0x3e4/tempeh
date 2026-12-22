@@ -81,9 +81,18 @@ type Request struct {
 	// "wrong"; "" without proxy_proof for it, or no named proxy.
 	ProxyProof string `json:"proxy_proof,omitempty"`
 
+	// QuerySQLi and QueryXSS name the query parameters whose values read as
+	// an injection (Injections), once a rule asked (InputActivation).
+	QuerySQLi []string `json:"query_sqli,omitempty"`
+	QueryXSS  []string `json:"query_xss,omitempty"`
+
 	// Status is the upstream response status. It is 0 while the request
 	// phase is evaluated and set before the response phase.
 	Status int `json:"status,omitempty"`
+
+	// queryRead: QuerySQLi and QueryXSS are worked out, also where they are
+	// empty (SetBodyText drops the memo, and gRPC calls are judged again).
+	queryRead bool
 
 	memo *memo // values derived once per request and shared by all rules
 	// bodyText is the start of the body as the rules read it (body.text):
@@ -121,6 +130,7 @@ type memo struct {
 	act   map[string]any
 	vals  map[string]Values
 	other map[string]any
+	input bool // act holds req.sqli and req.xss
 }
 
 // Values are the candidate strings of a field and their lowercase forms.
@@ -297,6 +307,11 @@ type BodyInfo struct {
 	Depth       int      `json:"depth,omitempty"`        // deepest [ ] nesting of a field name
 	PartHeaders int      `json:"part_headers,omitempty"` // most header lines in one multipart part
 	Complete    bool     `json:"complete,omitempty"`     // the whole body was inspected
+	// SQLi and XSS name the fields of a form, upload or JSON body whose
+	// values read as an injection (Injections), in what tempeh read before
+	// the rules ran, and only while a rule reads them.
+	SQLi []string `json:"sqli,omitempty"`
+	XSS  []string `json:"xss,omitempty"`
 }
 
 // Summary describes the body in one line, for people.
@@ -336,10 +351,23 @@ func (b BodyInfo) Summary() string {
 	if b.PartHeaders > 0 {
 		parts = append(parts, n(int64(b.PartHeaders), "header line", "header lines")+" in a part")
 	}
+	parts = append(parts, InjectionNotes(b.SQLi, b.XSS)...)
 	if !b.Complete {
 		parts = append(parts, "not inspected to the end")
 	}
 	return strings.Join(parts, ", ")
+}
+
+// InjectionNotes says where an injection was seen, for people.
+func InjectionNotes(sqli, xss []string) []string {
+	var notes []string
+	if len(sqli) > 0 {
+		notes = append(notes, "SQL in "+strings.Join(sqli, ", "))
+	}
+	if len(xss) > 0 {
+		notes = append(notes, "active HTML in "+strings.Join(xss, ", "))
+	}
+	return notes
 }
 
 // ClientInfo is derived knowledge about the client: classification of its
@@ -719,6 +747,30 @@ func (r *Request) Activation() map[string]any {
 	return r.memo.act
 }
 
+// SetQuery gives a copy of a request another query, and drops what was
+// worked out of the one before.
+func (r *Request) SetQuery(q string) {
+	r.Query, r.QuerySQLi, r.QueryXSS, r.queryRead, r.memo = q, nil, nil, false, nil
+}
+
+// InputActivation is Activation with req.sqli and req.xss, for a rule that
+// reads them: they are worked out once per request, and for no other. The
+// names stay with the request: some of the query is redacted when it is
+// kept, and would no longer give them.
+func (r *Request) InputActivation() map[string]any {
+	act := r.Activation()
+	if !r.memo.input {
+		r.memo.input = true
+		if !r.queryRead && r.QuerySQLi == nil && r.QueryXSS == nil {
+			j := queryInjections(r.Query)
+			r.QuerySQLi, r.QueryXSS, r.queryRead = j.SQLi, j.XSS, true
+		}
+		req := act["req"].(map[string]any)
+		req["sqli"], req["xss"] = append([]string{}, r.QuerySQLi...), append([]string{}, r.QueryXSS...)
+	}
+	return act
+}
+
 // RouteActivation is what a route's condition sees (policy.RouteFields):
 // the request as it arrived, before anything about it is counted.
 func (r *Request) RouteActivation() map[string]any {
@@ -825,6 +877,8 @@ func (r *Request) activation() map[string]any {
 			"headers":         r.Headers,
 			"header_names":    names,
 			"bad_base64":      append([]string{}, badBase64(r)...),
+			"sqli":            []string{}, // InputActivation
+			"xss":             []string{},
 			"robots":          r.Robots,
 			"labyrinth":       r.Labyrinth,
 			"route":           r.Route,
@@ -994,6 +1048,8 @@ func (r *Request) activation() map[string]any {
 			"part_headers": r.Body.PartHeaders,
 			"complete":     r.Body.Complete,
 			"text":         r.bodyText,
+			"sqli":         append([]string{}, r.Body.SQLi...),
+			"xss":          append([]string{}, r.Body.XSS...),
 		},
 		"resp": map[string]any{
 			"status": r.Status,

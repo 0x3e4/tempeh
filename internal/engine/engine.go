@@ -140,7 +140,23 @@ type RuleSet struct {
 	byID     map[string]int    // by rule ID, its first place in Rules
 	// except are each rule's exceptions, by its index (SetExceptions).
 	except map[int][]Exception
+	// bodyValues: a rule in use, or an exception, reads body.sqli or
+	// body.xss.
+	bodyValues bool
 }
+
+// BodyValueReader is a rule or condition that can say whether it reads
+// what the body's values look like (body.sqli, body.xss).
+type BodyValueReader interface{ ReadsBodyValues() bool }
+
+func readsBodyValues(x any) bool {
+	r, ok := x.(BodyValueReader)
+	return ok && r.ReadsBodyValues()
+}
+
+// ReadsBodyValues says whether the body's values have to be looked at for
+// this set: nothing else needs them.
+func (s *RuleSet) ReadsBodyValues() bool { return s.bodyValues }
 
 // Cond is a condition on a request: an exception's.
 type Cond interface {
@@ -188,6 +204,9 @@ func (s *RuleSet) SetExceptions(by map[string][]Exception) {
 			continue
 		}
 		s.except[i] = ex
+		for j := range ex {
+			s.bodyValues = s.bodyValues || m.Mode != ModeOff && readsBodyValues(ex[j].Cond)
+		}
 		whens := make([]string, len(ex))
 		for j := range ex {
 			whens[j] = ex[j].When
@@ -319,6 +338,7 @@ func NewRuleSet(rules []Rule, th Thresholds) *RuleSet {
 	s.versions = make(map[string]string, len(rules))
 	s.byID = make(map[string]int, len(rules))
 	for i, r := range rules {
+		s.bodyValues = s.bodyValues || r.Meta().Mode != ModeOff && readsBodyValues(r)
 		if m := r.Meta(); m.ID != "" {
 			if _, seen := s.versions[m.ID]; !seen {
 				s.byID[m.ID] = i

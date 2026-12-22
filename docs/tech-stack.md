@@ -4,6 +4,7 @@
 | --- | --- |
 | Language | Go 1.27, standard library HTTP server and `httputil.ReverseProxy`; HTTP/3 and QUIC from [quic-go](https://github.com/quic-go/quic-go) |
 | Policies | [cel-go](https://github.com/google/cel-go) with the strings, network, sets and lists extensions |
+| Injection signs | [libinjection-go](https://github.com/corazawaf/libinjection-go) on form, JSON and query values |
 | Detections | [Sigma](https://sigmahq.io) compiled by tempeh's own engine, with an Aho–Corasick prefilter and correlation rules; [SigmaHQ](https://github.com/SigmaHQ/sigma) web rules |
 | Search | Lucene's query syntax as Graylog and Kibana read it (the classic query parser's rules), parsed and matched by tempeh's own fuzzed parser; for older decisions rendered as a Graylog query, a LogQL selector with label filters, or an OpenSearch/Elasticsearch bool filter |
 | Fingerprinting | [JA4](https://github.com/FoxIO-LLC/ja4) from the raw ClientHello (and for QUIC from crypto/tls's ClientHelloInfo); the HTTP/1.1 header order; HTTP/2 frames in Akamai's fingerprint format, header blocks read with [x/net/http2/hpack](https://pkg.go.dev/golang.org/x/net/http2/hpack); forward-confirmed reverse DNS |

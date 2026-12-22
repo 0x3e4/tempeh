@@ -86,6 +86,7 @@ type rule struct {
 	// (mismatches), said at load and in the rule tester.
 	mismatch  []string
 	readsBody bool // reads body.text, which no recorded request keeps (HistoryWarnings)
+	inputs    inputs
 }
 
 func (r *rule) Meta() *engine.Meta { return &r.meta }
@@ -94,7 +95,7 @@ func (r *rule) Meta() *engine.Meta { return &r.meta }
 func (r *rule) Counts() bool { return r.rate != nil }
 
 func (r *rule) Eval(req *engine.Request, _ engine.Phase) (engine.Tri, error) {
-	out, _, err := r.prg.Eval(req.Activation())
+	out, _, err := r.prg.Eval(r.inputs.vars(req))
 	if err != nil {
 		return engine.False, hush(err)
 	}
@@ -157,6 +158,42 @@ func readsBodyText(paths []path) bool {
 		}
 	}
 	return false
+}
+
+// inputs says which of the variables made by looking at a request's
+// values an expression may read. They cost more than the others, so they
+// are worked out only for one that does.
+type inputs struct {
+	query bool // req.sqli, req.xss
+	body  bool // body.sqli, body.xss
+}
+
+func inputsOf(paths []path) (in inputs) {
+	for _, p := range paths {
+		if len(p.segs) > 0 && p.segs[0] != "sqli" && p.segs[0] != "xss" {
+			continue
+		}
+		switch root, _, _ := strings.Cut(strings.SplitN(p.name, "[", 2)[0], "."); root { // req and body whole count: req[k]
+		case "req":
+			in.query = true
+		case "body":
+			in.body = true
+		}
+	}
+	return in
+}
+
+func (in inputs) vars(req *engine.Request) map[string]any {
+	if in.query {
+		return req.InputActivation()
+	}
+	return req.Activation()
+}
+
+// ReadsBodyValues says whether the rule, its rate's by included, may read
+// body.sqli or body.xss (engine.BodyValueReader).
+func (r *rule) ReadsBodyValues() bool {
+	return r.inputs.body || r.rate != nil && r.rate.inputs.body
 }
 
 // Compile turns one spec into an engine rule.
@@ -223,6 +260,7 @@ func Compile(s Spec, file string) (engine.Rule, error) {
 	m.ThirdParty = ThirdParty(s.When)
 	out := &rule{meta: m, prg: prg, paths: readPaths(ast.NativeRep().Expr()), mismatch: mismatches(ast.NativeRep().Expr())}
 	out.readsBody = readsBodyText(out.paths)
+	out.inputs = inputsOf(out.paths)
 	if s.Rate != nil {
 		if out.rate, err = compileRate(&s, file); err != nil {
 			return nil, err

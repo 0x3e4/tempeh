@@ -14,11 +14,15 @@ import (
 // over the request, as a rule's when, with the same variables and cost
 // limit.
 type exception struct {
-	prg cel.Program
+	prg    cel.Program
+	inputs inputs
 }
 
+// ReadsBodyValues as a rule's.
+func (e *exception) ReadsBodyValues() bool { return e.inputs.body }
+
 func (e *exception) Holds(req *engine.Request) (bool, error) {
-	out, _, err := e.prg.Eval(req.Activation())
+	out, _, err := e.prg.Eval(e.inputs.vars(req))
 	if err != nil {
 		return false, hush(err)
 	}
@@ -51,5 +55,5 @@ func CompileException(when string) (cond engine.Cond, readsResp bool, err error)
 			readsResp = true
 		}
 	}
-	return &exception{prg: prg}, readsResp, nil
+	return &exception{prg: prg, inputs: inputsOf(paths)}, readsResp, nil
 }

@@ -113,6 +113,16 @@ type Inspector struct {
 	xdepth   int
 	nameDone bool
 
+	// Values of a form, upload or JSON body, while CheckValues has them
+	// looked at: one at a time, dropped once checked.
+	values   bool
+	found    engine.Injections
+	val      []byte   // the current one so far, as sent
+	valName  string   // the form field it belongs to
+	keys     []string // JSON: the key each open level's values are under, for the first maxKeyLevels
+	secret   int      // JSON: the level opened under a password's key, whose values are not looked at; 0: none
+	inScalar bool     // JSON: in a string that is a value
+
 	inflate *inflater // compressed bodies are inspected decompressed
 	closed  bool
 }
@@ -172,6 +182,26 @@ func NewInspector(h http.Header, length int64, lim *Limits) *Inspector {
 		}
 	}
 	return in
+}
+
+// CheckValues has the values of the body looked at for SQL and HTML that
+// would break out of a query or run a script (engine.Injections), until
+// StopValues. It must be called before the first Write.
+func (in *Inspector) CheckValues() {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.values = true
+}
+
+// StopValues ends that, with the value under way: what is found is what
+// the rules can see, and what comes after them is not looked at.
+func (in *Inspector) StopValues() {
+	if f := in.inflate; f != nil {
+		f.settle()
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.stopValues()
 }
 
 // Write inspects the next bytes of the body.
@@ -256,6 +286,7 @@ func (in *Inspector) Close() error {
 	if in.err == nil && in.kind == form && len(in.name) > 0 {
 		in.endName()
 	}
+	in.stopValues()
 	if in.err == nil && (in.inflate == nil || in.inflate.ok) {
 		in.info.Complete = true // not for a truncated or corrupt compressed body
 	}
@@ -277,6 +308,7 @@ func (in *Inspector) Info() engine.BodyInfo {
 	defer in.mu.Unlock()
 	info := in.info
 	info.Fields = slices.Clone(info.Fields)
+	info.SQLi, info.XSS = slices.Clone(in.found.SQLi), slices.Clone(in.found.XSS)
 	return info
 }
 
@@ -309,6 +341,7 @@ func (in *Inspector) fail(limit, format string, args ...any) {
 		in.err = &Violation{Limit: limit, Detail: fmt.Sprintf(format, args...)}
 	}
 	in.buf, in.line, in.name, in.cd, in.ctype = nil, nil, nil, nil, nil
+	in.values, in.val, in.keys = false, nil, nil
 }
 
 func (in *Inspector) checkFormSize() {
@@ -321,6 +354,9 @@ func (in *Inspector) checkFormSize() {
 // kept first, so a trace shows the one that broke a limit.
 func (in *Inspector) field(name string, file bool) {
 	l := in.lim
+	if in.values && in.kind != xmlKind {
+		in.found.Name(name)
+	}
 	if len(in.info.Fields) < maxNames {
 		kept := name
 		if len(kept) > maxKeptName {
@@ -365,8 +401,11 @@ func (in *Inspector) form(p []byte) {
 		if in.inValue {
 			i := bytes.IndexByte(p, '&')
 			if i < 0 {
+				in.valueBytes(p)
 				return
 			}
+			in.valueBytes(p[:i])
+			in.endValue()
 			p, in.inValue = p[i+1:], false
 			continue
 		}
@@ -395,6 +434,7 @@ func (in *Inspector) appendName(b []byte) {
 func (in *Inspector) endName() {
 	name := engine.Decode(string(in.name))
 	in.name = in.name[:0]
+	in.valName = name
 	if name != "" { // PHP skips fields without a name
 		in.field(name, false)
 	}
@@ -414,7 +454,7 @@ func (in *Inspector) multipart(p []byte) {
 			if j < 0 {
 				// Keep what could be a boundary, and the two bytes before it.
 				if keep := len(in.delim) + 1; len(b) > keep {
-					in.content(len(b) - keep)
+					in.content(b[:len(b)-keep])
 					b = b[len(b)-keep:]
 				}
 				in.buf = append(in.buf[:0], b...)
@@ -442,7 +482,8 @@ func (in *Inspector) multipart(p []byte) {
 				in.fail("multipart_boundary", "multipart boundary after a line break unlike its part's")
 				break
 			}
-			in.content(j - 1)
+			in.content(b[:j-1])
+			in.endValue()
 			b = b[j+len(in.delim):]
 			in.newPart()
 			in.state = stBoundary
@@ -511,14 +552,15 @@ func (in *Inspector) longLine(n int) {
 	}
 }
 
-// content accounts for n bytes of part content.
-func (in *Inspector) content(n int) {
-	if in.lead && n > 0 {
-		n-- // the LF that ended the headers is no content
+// content takes the next bytes of a part's content.
+func (in *Inspector) content(b []byte) {
+	if in.lead && len(b) > 0 {
+		b = b[1:] // the LF that ended the headers is no content
 		in.lead = false
 	}
 	if in.isValue {
-		in.formSize += int64(n)
+		in.valueBytes(b)
+		in.formSize += int64(len(b))
 		in.checkFormSize()
 	}
 }
@@ -648,6 +690,7 @@ func (in *Inspector) endHeaders() {
 		in.field(d.name, false)
 	}
 	in.isValue = d.hasName && !d.hasFile || d.hasFile && d.fileName == ""
+	in.valName = d.name
 	if in.err != nil || !strict {
 		return
 	}

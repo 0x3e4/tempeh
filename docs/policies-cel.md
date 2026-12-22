@@ -51,7 +51,7 @@ load. A rule whose `id` is used by another is refused.
 | Variable | Fields |
 |---|---|
 | `req` | `id`, `ip`, `method`, `scheme`, `host` (the raw header), `host_normalized` (lowercase, without port and trailing dot), `path` (raw), `path_normalized` (decoded, `//`, `./`, `../` resolved; use this for path checks), `path_decoded`, `query`, `query_decoded`, `uri`, `proto`, `ua`, `headers` (map, lowercase names), `header_names` |
-| `req`, set by tempeh | `robots` (`allow`, `disallow` or `""`, by the file tempeh answers; see [AI bots and agents](ai-bots-and-agents.md#robotstxt-enforced)), `labyrinth` (a link of the [labyrinth](ai-bots-and-agents.md#labyrinth) followed), `route`, `cost` (see [Costs](costs.md#costs)), `backend` (the route that took it; see [Routes and backends](routes-and-backends.md#routes-and-backends)), `proxy` (the trusted proxy it came through: `cloudflare`, `cloudfront`, `fastly`, `bunny`, `trusted` or `""`; see [Behind a CDN](behind-a-cdn.md#in-the-rules)), `bad_base64` (list of where Base64 has impossible padding: `path`, `query:<name>`, `cookie:<name>`, `header:<name>`) |
+| `req`, set by tempeh | `robots` (`allow`, `disallow` or `""`, by the file tempeh answers; see [AI bots and agents](ai-bots-and-agents.md#robotstxt-enforced)), `labyrinth` (a link of the [labyrinth](ai-bots-and-agents.md#labyrinth) followed), `route`, `cost` (see [Costs](costs.md#costs)), `backend` (the route that took it; see [Routes and backends](routes-and-backends.md#routes-and-backends)), `proxy` (the trusted proxy it came through: `cloudflare`, `cloudfront`, `fastly`, `bunny`, `trusted` or `""`; see [Behind a CDN](behind-a-cdn.md#in-the-rules)), `bad_base64` (list of where Base64 has impossible padding: `path`, `query:<name>`, `cookie:<name>`, `header:<name>`), `sqli`, `xss` (lists of query parameters; see [Injection in values](#injection-in-values)) |
 | `client`: who | `ip`, `category`, `ua_family`, `bot`, `bot_verified`, `verified_by`, `verifiable`, `operator`, `ai_purpose`, `signature_agent`, `operator_rate_1m`, `claims_browser`, `bot_score` (0 to 100; see [Bot management](bot-management.md#bot-management)) |
 | `client`: signals | `ua_tls_mismatch`, `browser_gaps` (list; see [Client signals](client-signals.md#client-signals)), `ua_os_mismatch`, `ua_h2_mismatch`, `rtt_gap_ms`, `returning` (see [Swarms](swarms.md#swarms)), `header_hash` |
 | `client`: where from | `country` (see [Countries](countries-geoip.md#countries-geoip); `""` without), `asn`, `as_org`, `hosting`, `feeds` (list; see [Address lists](sigma-rules.md#address-lists)), `lookups` (a map, see below), `onion` (a visitor of the [onion service](onion-services-tor.md#onion-services-tor)) |
@@ -68,7 +68,7 @@ load. A rule whose `id` is used by another is refused.
 | `login` | `attempt`, `endpoint`, `account`, and counts of attempts and failures per client, account, swarm and overall, and per swarm over a day (see [Logins](logins.md#logins)); `unusual`, `known_logins`, `new_network`, `new_device`, `travel_from`, `travel_kmh`: what is new about the login's place for its account (see [Unusual logins](logins.md#unusual-logins)) |
 | `session` | `known`, `via`, `age`, `device_changed`, `client_changed`, `login_unusual`, and the accounts' sessions per client and swarm: the session a good login started (see [Sessions after the login](logins.md#sessions-after-the-login)) |
 | `anomaly` | `host`, `route` (an anomaly is open on the request's host, its route), `metrics` (list: `requests`, `status_4xx`, `novel_network`...), `new` (list: `country`, `network`, `ja4`, `ua_family` the host's good traffic never brought); empty unless `anomalies.signal` (see [Anomalies](anomalies.md#in-rules)) |
-| `body` | `type`, `length`, `fields`, `field_count`, `files`, `depth`, `part_headers`, `complete`, `text` (see below) |
+| `body` | `type`, `length`, `fields`, `field_count`, `files`, `depth`, `part_headers`, `complete`, `text`, `sqli`, `xss` (see below) |
 
 `client.lookups` holds a map per service with a lookup, such as
 `client.lookups.abuseipdb.score` or
@@ -186,6 +186,83 @@ tempeh.yaml tempeh cannot write, a change is refused (503) rather than
 kept in the data directory. An exception kept there for a rule that went
 (a SigmaHQ rule retired, say) is a warning at every reload; `tempeh ctl
 except <id> -rm -when '…'` takes it out.
+
+## Injection in values
+
+Four lists name what in a request reads as an injection, by
+[libinjection](https://github.com/corazawaf/libinjection-go), which parses a
+value as a database or a browser would:
+
+| Variable | Names of |
+| --- | --- |
+| `body.sqli` | form fields and JSON keys whose value is SQL that breaks out of a query |
+| `body.xss` | those whose value is active HTML: a script or an event handler, but also `style`, `iframe`, `svg` or a doctype, which can carry one |
+| `req.sqli`, `req.xss` | query parameters, likewise |
+
+They hold names, not values, so a decision keeps them: the dashboard shows
+*SQL in note* with the body or the query parameters, and `simulate` and the
+rule tester read them again.
+
+The rules in `policies/injection.yaml` turn them into points. People write
+such values too, in a post about SQL, an editor that saves `style=` or a
+video's `iframe`, a webhook with a patch in it, so one request alone is
+never blocked for it. With the default thresholds and `scripted-client`'s
+15 points, once you enforce them:
+
+| Who | Once | Five times in ten minutes |
+| --- | --- | --- |
+| a person | SQL 25, HTML 15: nothing | SQL 55: tarpit; HTML 45: nothing |
+| a script | SQL 70, HTML 60: tarpit | SQL 100, HTML 90: block |
+
+A request with both counts as one with SQL, so enforce `sql-in-value` and
+`html-in-value` together.
+
+All four start in shadow. Before you enforce them, look at what they matched
+and make an [exception](#exceptions) where such values are ordinary:
+
+```yaml
+rule_exceptions:
+  sql-in-value:
+    - when: req.path_normalized.startsWith("/admin/posts") && body.sqli == ["content"] && req.sqli == []
+      note: posts about databases
+```
+
+Compare the whole list, as here: with `"content" in body.sqli`, an attacker
+puts a decoy in `content` and the attack in another field. Names carry no
+path, so a nested JSON key `content` counts as well.
+
+> [!IMPORTANT]
+> This is evidence about a client, not a filter. It catches the scanners and
+> the copied attacks, and an attacker who knows it is there gets past: with
+> filler in front, or in a form libinjection does not know. The application
+> still has to use prepared statements and escape what it prints.
+
+<details>
+<summary><strong>What is looked at, and what is not</strong></summary>
+
+- Values of forms, of multipart fields and of strings in JSON, and the names
+  themselves. Not files, XML, plain text, gRPC, headers or the path.
+- The first 4 KB of a value, the first 32 KiB of all names and values, within
+  `limits.buffer_body`. Compressed bodies are read decompressed.
+- A query's and a form's values decoded once, and once more if escapes are
+  left. A value inside another (JSON in a form field) is read as it stands.
+- Not the values of fields named like a password (`password`, `pwd`,
+  `user[pass]`, `mdp`), nor what JSON nests under one. A password under
+  another name (`{"type": "password", "value": …}`) is looked at.
+- Nothing while no rule in use reads the lists, with `limits.body.mode: off`,
+  or in the rest of a body that broke a limit.
+- At most eight names per list. A client that sends JSON as a form has made
+  its text a name, and that is kept as in `body.fields` (128 bytes).
+- MCP endpoints have the lists too, but the shipped rules leave them out:
+  agents send code to tools all day.
+- libinjection's pattern of a string, an operator and a string is left out.
+  It is a third of the false hits; what it alone finds is short, like `'-'`
+  or `'='`.
+
+In our measurements, 0.1 % of the paragraphs of this documentation, 0.5 % of
+its Go code's lines and 4 % of its JavaScript's read as SQL.
+
+</details>
 
 ## Rules for exploits
 

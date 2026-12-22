@@ -9,6 +9,7 @@ godebug multipathtcp=0
 
 require (
 	cel.dev/cel-go v0.33.4
+	github.com/corazawaf/libinjection-go v0.3.7
 	github.com/oschwald/maxminddb-golang/v2 v2.9.1
 	github.com/quic-go/quic-go v0.65.0
 	golang.org/x/crypto v0.59.0

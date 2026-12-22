@@ -71,10 +71,10 @@ does their story add up?"** Its design follows from that:
   patterns. They buy time; they don't fix the vulnerable service.
 - **Not a payload-matching WAF for bodies.** tempeh checks the shape of
   form, multipart, JSON and XML bodies (size, field names, nesting, part
-  headers, DTDs) as they stream, and rules see the field names. A few
-  rules know single exploits by their markers in a body's first 4 KB, but
-  nothing scans body values for SQL injection or XSS: that is the
-  application's to handle.
+  headers, DTDs) as they stream, and rules see the field names. SQL and
+  scripts in values are [a sign](policies-cel.md#injection-in-values) that
+  adds points once you enforce its rules, not a filter, and a few rules know single exploits. Handling hostile
+  input stays the application's job.
 
 How it compares with CrowdSec, BunkerWeb, SafeLine, Anubis, Coraza and
 Cloudflare, and where they are ahead: [How tempeh compares](comparison.md#how-tempeh-compares).
@@ -108,7 +108,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | | |
 | --- | --- |
 | **Risk scoring** | Every matching rule adds points: tarpit at 50, block at 80. `allow`, `block`, `tarpit`, `challenge` and `labyrinth` rules can still decide outright. [More](how-a-decision-is-made.md#how-a-decision-is-made) |
-| **CEL policies** | Type-checked when loaded, cost-limited per request, with regex (RE2), lists, sets and CIDR functions. 76 default policies included, among them rules for exploits in the wild. [More](policies-cel.md#policies-cel) |
+| **CEL policies** | Type-checked when loaded, cost-limited per request, with regex (RE2), lists, sets and CIDR functions. 80 default policies included, among them rules for exploits in the wild and for SQL or scripts in values. [More](policies-cel.md#policies-cel) |
 | **Subscribed rules** | tempeh's own rules, a team's or a community's, signed and kept up to date without a new image. New ones start in shadow, and a change to a rule you enforce waits for you. [More](subscribing-to-rules.md#subscribing-to-rules) |
 | **Sigma rules** | 141 of the 142 SigmaHQ webserver/proxy rules compile, `sigma.sync` keeps them current, and one Aho–Corasick pass skips what can't match. Correlation rules, uploads, tests against recent traffic, reloads without a restart. [More](sigma-rules.md#sigma-rules) |
 | **Rate limits** | Any rule can count, `rate: {limit: 10, window: 1m}`, per client or per whatever a CEL expression says. [More](policies-cel.md#counting-with-rate) |

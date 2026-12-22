@@ -343,6 +343,8 @@ func (l *Log) Record(ev Event) {
 		}
 	}
 	r.Body.Fields = shortList(r.Body.Fields)
+	r.QuerySQLi, r.QueryXSS = shortList(r.QuerySQLi), shortList(r.QueryXSS)
+	r.Body.SQLi, r.Body.XSS = shortList(r.Body.SQLi), shortList(r.Body.XSS)
 	for _, f := range []*string{&r.Method, &r.Host, &r.Proto, &r.Scheme, &r.ClientIP,
 		&r.TLS.SNI, &r.TLS.ALPN, &r.TLS.JA4, &r.TLS.Version, &r.Client.Bot, &r.Client.UAFamily} {
 		*f = truncate(*f, maxShortBytes)

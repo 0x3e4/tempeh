@@ -106,6 +106,17 @@ func TestRuleTester(t *testing.T) {
 	if p := res.Probe; p == nil || p.Matched == nil || !*p.Matched {
 		t.Fatalf("with status 500: %+v", p)
 	}
+	// The values of a pasted body, for a draft that reads them; recorded
+	// requests may lack them, and the test says so.
+	draft := "id: draft\nwhen: '\"note\" in body.sqli && \"q\" in req.xss'\n"
+	pasted := "POST /x?q=%3Cscript%3Ealert(1)%3C/script%3E HTTP/1.1\nHost: a.example.com\nContent-Type: application/x-www-form-urlencoded\n\nnote=1'+OR+1=1--"
+	_, res, body = e.ruleTest(srv, RuleTest{Kind: "policy", Rule: draft, Request: pasted}, nil)
+	if p := res.Probe; p == nil || p.Matched == nil || !*p.Matched || len(p.Reads) != 2 || p.Reads[0].Value != "[note]" {
+		t.Errorf("injection probe: %s", body)
+	}
+	if _, _, body = e.ruleTest(srv, RuleTest{Kind: "policy", Rule: draft}, nil); !strings.Contains(body, "reads body.sqli or body.xss") {
+		t.Errorf("no warning for recorded requests: %s", body)
+	}
 	if code, _, _ := e.ruleTest(srv, RuleTest{Request: "hello"}, nil); code != 422 {
 		t.Errorf("not a request: %d", code)
 	}

@@ -1,0 +1,69 @@
+# SQL and active HTML in what a request sends: evidence, not a verdict.
+# libinjection reads each value as a database or a browser would, and
+# people write such values too: a post about SQL, an editor that saves its
+# HTML with style= or an embedded video, a webhook with a patch in it. So
+# the rules add points, and it takes a script, or several tries, to get
+# anywhere near the block threshold.
+#
+# All four start in shadow. Before you enforce them, look at what they
+# matched, and make an exception for the paths where such values are
+# ordinary (docs/policies-cel.md, Injection in values).
+#
+#   once, from a person          SQL 25, HTML 15   nothing
+#   five times in ten minutes    SQL 55, HTML 45   SQL: tarpit
+#   once, from a script          SQL 70, HTML 60   tarpit
+#   five times, from a script    SQL 100, HTML 90  block
+#
+# (with the 15 points of scripted-client and the default thresholds; a
+# request with both counts as one with SQL.) MCP endpoints are left out:
+# agents send code to tools all day. has() is for a tempeh before 0.51
+# that subscribes to these rules: it knows none of the four variables.
+
+rules:
+  - id: sql-in-value
+    tags: [injection]
+    title: SQL in a form, JSON or query value
+    when: >
+      !mcp.endpoint
+      && ((has(body.sqli) && body.sqli.size() > 0) || (has(req.sqli) && req.sqli.size() > 0))
+    score: 25
+    mode: shadow
+
+  - id: html-in-value
+    tags: [injection]
+    title: Active HTML in a form, JSON or query value
+    # A script, or what can carry one or restyle the page: event handlers,
+    # javascript: links, style, iframe, svg. Not on top of SQL: a
+    # script that sends both would be blocked at once. So enforce it together
+    # with sql-in-value; an exception for that one silences this one too
+    # where a value reads as SQL.
+    when: >
+      !mcp.endpoint
+      && ((has(body.xss) && body.xss.size() > 0) || (has(req.xss) && req.xss.size() > 0))
+      && !((has(body.sqli) && body.sqli.size() > 0) || (has(req.sqli) && req.sqli.size() > 0))
+    score: 15
+    mode: shadow
+
+  - id: injection-from-script
+    tags: [injection]
+    title: SQL or active HTML in a value, sent by a script
+    # A library or command-line tool. A browser that is none (ua-tls-mismatch,
+    # 40 points) is not added here: a proxy that opens TLS looks the same,
+    # and the person behind it would be blocked at once.
+    when: >
+      client.category == "tool" && !mcp.endpoint
+      && ((has(body.sqli) && (body.sqli.size() > 0 || body.xss.size() > 0))
+        || (has(req.sqli) && (req.sqli.size() > 0 || req.xss.size() > 0)))
+    score: 30
+    mode: shadow
+
+  - id: injection-repeated
+    tags: [injection]
+    title: SQL or active HTML in values, again and again
+    when: >
+      !mcp.endpoint
+      && ((has(body.sqli) && (body.sqli.size() > 0 || body.xss.size() > 0))
+        || (has(req.sqli) && (req.sqli.size() > 0 || req.xss.size() > 0)))
+    rate: {limit: 4, window: 10m}
+    score: 30
+    mode: shadow

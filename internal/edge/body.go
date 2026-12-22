@@ -254,6 +254,9 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 	lim := s.limits.Load().body.For(r.Host)
 	in := body.NewInspector(r.Header, r.ContentLength, lim)
 	rc.body, rc.enforceBody = in, lim.Mode == body.Enforce && !rc.bypassed
+	if s.Engine.Rules().ReadsBodyValues() {
+		in.CheckValues() // of what is read below; what streams after the rules is no use to them
+	}
 	max := s.cfg.Limits.BufferBody
 	hold := int64(0) // a gRPC call's: what of its body the rules judge again (grpcFirst)
 	if rc.grpc {
@@ -305,6 +308,7 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request, rc *reqCtx) bo
 			io.Closer
 		}{rd, r.Body}
 	}
+	in.StopValues()
 	rc.req.Body = in.Info()
 	// body.text: the rules' alone, never kept, and decompressed as the
 	// upstream reads it.

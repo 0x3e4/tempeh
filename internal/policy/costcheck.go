@@ -95,12 +95,11 @@ func (r *rule) overruns(reqs []*engine.Request) bool {
 		if (req.Status == 0) != (r.meta.Phase == engine.PhaseRequest) {
 			continue // the request phase sees no status; the response phase one
 		}
-		act := req.Activation()
-		if _, _, err := r.prg.Eval(act); errors.Is(evalErr(err), engine.ErrCostLimit) {
+		if _, _, err := r.prg.Eval(r.inputs.vars(req)); errors.Is(evalErr(err), engine.ErrCostLimit) {
 			return true
 		}
 		if r.rate != nil && r.rate.by != nil {
-			if _, _, err := r.rate.by.Eval(act); errors.Is(evalErr(err), engine.ErrCostLimit) {
+			if _, _, err := r.rate.by.Eval(r.rate.inputs.vars(req)); errors.Is(evalErr(err), engine.ErrCostLimit) {
 				return true
 			}
 		}

@@ -37,7 +37,7 @@
 | `internal/fingerprint` | ClientHello parser and JA4 (verified against Wireshark, also over QUIC) with its raw form, the names of cipher suites, extensions and signature algorithms, HTTP/2 frames, HTTP/1.1 header order, TCP SYN |
 | `internal/classify` | User-Agent categories, UA/TLS consistency, header hash |
 | `internal/clientmeta` | OAuth Client ID Metadata Documents for the MCP server: the client_id URL checked, the document fetched from public addresses only, cached and validated |
-| `internal/engine` | request model, scoring, decision traces |
+| `internal/engine` | request model, scoring, decision traces; which values read as SQL or as active HTML |
 | `internal/body` | request body inspection while streaming (form, multipart, JSON, XML) |
 | `internal/policy` | CEL policies |
 | `internal/rulesource` | subscribed rules: the signed release, who may publish what, the plan of what is taken and what waits, the download |

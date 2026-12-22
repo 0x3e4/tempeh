@@ -9,7 +9,7 @@
 tempeh sits between the internet and nginx, Caddy or Traefik. It recognises clients by their TLS fingerprint (JA4), behaviour and reputation, scores every request with CEL policies and Sigma rules, and decides whether to **allow**, **challenge**, **slow down (tarpit)** or **block** it. Repeat offenders can be dropped in the Linux kernel. It is one static Go binary, with no account, no cloud service and no telemetry.
 
 > [!NOTE]
-> **Not a payload filter.** tempeh judges who is asking and how they behave. It checks the shape of request bodies and knows a few exploits by their markers, but doesn't scan bodies for SQL injection or XSS; [the comparison](#how-tempeh-compares) names tools that do.
+> **Not a payload filter.** tempeh judges who is asking and how they behave. SQL injection or a script in a form, JSON or query value is a sign that adds to the score once you enforce its rules, not something it filters; [the comparison](#how-tempeh-compares) names tools that are one.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
 ![Version](https://img.shields.io/badge/version-0.50.1-informational)
@@ -177,7 +177,7 @@ tempeh and the enforcer are the same binary. tempeh itself stays unprivileged; o
 | **[Verified bots and AI agents](docs/ai-bots-and-agents.md)** | Crawler claims are checked by published address lists, reverse DNS and Web Bot Auth. Training, search and user fetches are told apart, and training and search crawlers are held to robots.txt. |
 | **[Behaviour and swarms](docs/swarms.md)** | A decaying reputation per client and network, and groups of clients that look alike however many addresses they rotate through. The swarm rules start in shadow. |
 | **[Risk scoring](docs/how-a-decision-is-made.md)** | Weak signals add up to a score, so one alone blocks nobody. `tempeh ctl why` lists every rule that matched and its points. |
-| **[CEL policies](docs/policies-cel.md) and [Sigma rules](docs/sigma-rules.md)** | 76 policies included, SigmaHQ's web rules kept current, both reloaded without a restart. Rules can also come [by subscription](docs/subscribing-to-rules.md), signed. |
+| **[CEL policies](docs/policies-cel.md) and [Sigma rules](docs/sigma-rules.md)** | 80 policies included, SigmaHQ's web rules kept current, both reloaded without a restart. Rules can also come [by subscription](docs/subscribing-to-rules.md), signed. |
 | **[Safe rollout](docs/running-it-for-real.md#when-a-rule-in-shadow-is-ready)** | Shadow mode with a verdict per rule, and `tempeh simulate` to replay recorded traffic against changed rules. |
 | **[Logins](docs/logins.md)** | For the login pages you name, credential stuffing is seen across accounts, clients and swarms, and unusual logins are flagged per account. The rules start in shadow. |
 | **[Attacks](docs/attacks.md) and [anomalies](docs/anomalies.md)** | Refused requests are gathered into attacks with who, where and how. tempeh learns each host's normal traffic and says when it leaves it. |
@@ -209,7 +209,7 @@ These tools solve different problems. CrowdSec reads logs and shares what it lea
 | Fingerprints in rules | JA4, HTTP/2, header order | JA4H, undocumented | Not documented | JA4 | JA4H only | Not documented | JA3, JA4 (Enterprise) |
 | Behaviour over time | Reputation per client, network, swarm | Scenarios over many events | Bans after repeated errors | Rate limits, challenge score | Mostly per request | Per transaction | Rate limits; bot score (Enterprise) |
 | Rules | CEL, Sigma | YAML, community Hub | ModSecurity, CRS plugins | Built in the UI | YAML with CEL | ModSecurity, CRS plugins | Own language |
-| Attack strings in bodies | **No**, a few known exploits | Yes, CRS too | Yes, CRS | Yes, own engine | Not documented | Yes, CRS | Yes, CRS from Pro |
+| Attack strings in bodies | As points only: libinjection, in shadow at first | Yes, CRS too | Yes, CRS | Yes, own engine | Not documented | Yes, CRS | Yes, CRS from Pro |
 | Verified bots | IP lists, reverse DNS, Web Bot Auth | IP lists, reverse DNS | Reverse DNS | IP lists | IP lists, reverse DNS | Plugin (ModSecurity) | IP lists, reverse DNS, Web Bot Auth |
 | Challenges | Proof of work, no-JS wait, Privacy Pass | Proof of work, captchas | Proof of work, captchas | Browser check, captcha | Proof of work, no-JS refresh | None | Managed, Turnstile |
 | Blocks in the kernel | nftables | nftables, iptables, ipset, pf | Plugin | Not documented | Not documented | Not documented | At its edge |
@@ -225,7 +225,7 @@ These tools solve different problems. CrowdSec reads logs and shares what it lea
 
 What is free and what is paid, with the limits, is in [a table of its own](docs/comparison.md#what-is-free-and-what-is-paid).
 
-Where the others are ahead: the OWASP CRS and SafeLine's engine find SQL injection, XSS and the like in bodies, which tempeh doesn't try. CrowdSec has a community's threat intelligence and covers SSH, mail and databases too. Cloudflare absorbs floods that would fill your uplink. All of them have been in production for longer, and most sell support. tempeh is a young solo project.
+Where the others are ahead: the OWASP CRS and SafeLine's engine filter SQL injection, XSS and the like out of bodies, where tempeh only counts what libinjection recognises as points. CrowdSec has a community's threat intelligence and covers SSH, mail and databases too. Cloudflare absorbs floods that would fill your uplink. All of them have been in production for longer, and most sell support. tempeh is a young solo project.
 
 They also go together: tempeh runs behind a CDN, takes the blocklists you subscribe to in CrowdSec's Console as an address list, and leaves the bodies to a WAF in the proxy behind it.
 
