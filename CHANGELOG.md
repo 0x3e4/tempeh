@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Dashboard charts: *challenged* and *shadow rules would have blocked* were two grey broken lines nobody could tell apart, so the figures under the cursor seemed not to match the chart. Each line of *what the rules did* now has a colour of its own, told apart with colour blindness too, and only the shadow rules' is dashed. Pointing at a figure picks out its line.
+- Statistics: a large figure no longer breaks in the middle of its digits.
+
 ## [0.50.0] - 2026-12-22
 
 ### Added

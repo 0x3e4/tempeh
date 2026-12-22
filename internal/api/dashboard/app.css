@@ -636,8 +636,15 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 .area { fill: var(--color-paper-3); opacity: 0.6; stroke: none; }
 .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; transition: opacity var(--dur-short) var(--ease-out); }
 .series.is-off { opacity: 0; }
-.s-requests { stroke: var(--glyph-5); } .s-block { stroke: var(--color-accent); } .s-tarpit { stroke: var(--color-cool); } .s-shadow { stroke: var(--color-muted); stroke-dasharray: 1 5; }
-.s-challenge { stroke: var(--color-ink-2); stroke-dasharray: 4 3; }
+.s-requests { stroke: var(--glyph-5); } .s-block { stroke: var(--color-accent); } .s-tarpit { stroke: var(--series-tarpit); } .s-challenge { stroke: var(--series-challenge); }
+.s-shadow { stroke: var(--series-shadow); stroke-dasharray: 5 5; } /* dashed: it only would have */
+/* a figure pointed at picks out its line (not on touch, where a tap leaves the hover behind) */
+@media (hover: hover) {
+  .traffic__body:has(.stat[data-key="block"][aria-pressed="true"]:is(:hover, :focus-visible)) .series:not(.s-block, .is-off),
+  .traffic__body:has(.stat[data-key="tarpit"][aria-pressed="true"]:is(:hover, :focus-visible)) .series:not(.s-tarpit, .is-off),
+  .traffic__body:has(.stat[data-key="challenge"][aria-pressed="true"]:is(:hover, :focus-visible)) .series:not(.s-challenge, .is-off),
+  .traffic__body:has(.stat[data-key="shadow_block"][aria-pressed="true"]:is(:hover, :focus-visible)) .series:not(.s-shadow, .is-off) { opacity: 0.2; }
+}
 .s-saved_bytes { stroke: var(--color-accent); } .s-saved_requests { stroke: var(--glyph-3); }
 .s-cached_bytes { stroke: var(--color-accent); } .s-cached_requests { stroke: var(--glyph-3); }
 .s-room_waiting { stroke: var(--color-accent); } .s-room_let_in { stroke: var(--glyph-3); } .s-room_wait_seconds { stroke: var(--glyph-2); }
@@ -650,16 +657,16 @@ button.stat .figure__note { text-decoration: underline dotted; text-underline-of
 .cursor__time { fill: var(--color-ink); font-size: 11px; font-family: var(--font-mono); font-stretch: 87.5%; }
 .dot { stroke: var(--color-ground); stroke-width: 2; }
 .dot.is-off { visibility: hidden; }
-.d-requests { fill: var(--glyph-5); } .d-block { fill: var(--color-accent); } .d-tarpit { fill: var(--color-cool); } .d-challenge { fill: var(--color-ink-2); } .d-shadow { fill: var(--color-muted); }
+.d-requests { fill: var(--glyph-5); } .d-block { fill: var(--color-accent); } .d-tarpit { fill: var(--series-tarpit); } .d-challenge { fill: var(--series-challenge); } .d-shadow { fill: var(--series-shadow); }
 .d-saved_bytes { fill: var(--color-accent); } .d-saved_requests { fill: var(--glyph-3); }
 .d-cached_bytes { fill: var(--color-accent); } .d-cached_requests { fill: var(--glyph-3); }
 .d-room_waiting { fill: var(--color-accent); } .d-room_let_in { fill: var(--glyph-3); } .d-room_wait_seconds { fill: var(--glyph-2); }
 .key { display: inline-flex; align-items: center; gap: var(--space-2xs); }
 .swatch { display: inline-block; width: 12px; height: 2px; }
-.w-requests { background: var(--glyph-5); } .w-block { background: var(--color-accent); } .w-tarpit { background: var(--color-cool); } .w-shadow { background: repeating-linear-gradient(90deg, var(--color-muted) 0 2px, transparent 2px 6px); }
+.w-requests { background: var(--glyph-5); } .w-block { background: var(--color-accent); } .w-tarpit { background: var(--series-tarpit); } .w-shadow { background: repeating-linear-gradient(90deg, var(--series-shadow) 0 4px, transparent 4px 7px); }
 .w-saved_bytes { background: var(--color-accent); } .w-saved_requests { background: var(--glyph-3); }
 .w-cached_bytes { background: var(--color-accent); } .w-cached_requests { background: var(--glyph-3); }
-.w-challenge { background: repeating-linear-gradient(90deg, var(--color-ink-2) 0 4px, transparent 4px 7px); }
+.w-challenge { background: var(--series-challenge); }
 .w-0 { background: var(--glyph-6); } .w-1 { background: var(--glyph-5); } .w-2 { background: var(--glyph-4); } .w-3 { background: var(--glyph-3); } .w-4 { background: var(--glyph-2); } .w-5 { background: var(--glyph-1); }
 .w-4xx { background: var(--color-accent); } .w-5xx { background: var(--color-error); }
 
@@ -1136,10 +1143,10 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
 /* The tiles of a row share their rows, so a label on two lines keeps the
    values beside it level. */
 .kpis > .kpi { grid-row: span 3; grid-template-rows: subgrid; }
-.kpi { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: var(--space-2xs) var(--space-sm); padding: var(--space-sm) 0; min-width: 0; }
+.kpi { display: grid; grid-template-columns: auto minmax(0, 6rem); justify-content: space-between; align-content: start; gap: var(--space-2xs) var(--space-sm); padding: var(--space-sm) 0; min-width: 0; }
 .kpi__label { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-xs); color: var(--color-muted); font-size: var(--text-xs); }
-.kpi__value { font-weight: 400; font-stretch: var(--stretch-display); font-size: var(--text-2xl); line-height: 1.1; min-width: 0; overflow-wrap: break-word; }
-.kpi__spark { align-self: end; width: 6rem; height: 1.75rem; overflow: visible; }
+.kpi__value { font-weight: 400; font-stretch: var(--stretch-display); font-size: var(--text-2xl); line-height: 1.1; white-space: nowrap; } /* a number stays in one piece, the line beside it gives way */
+.kpi__spark { align-self: end; width: 100%; height: 1.75rem; overflow: visible; }
 .kpi__spark polyline { fill: none; stroke: var(--color-rule-2); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .kpi__spark circle { fill: var(--color-accent); }
 .kpi__delta { grid-column: 1 / -1; font-size: var(--text-xs); color: var(--color-muted); line-height: 1.35; }

@@ -117,10 +117,10 @@ what it lists.
 
 The figures add up the window: 1 h, 6 h, 24 h or [all days](#all-of-it-past-the-retention).
 Point at the traffic chart, or focus it and use the arrow keys, and the
-figures show that step. Click a figure to hide its line.
-Its lower plot, titled *what the rules did*, holds the requests blocked,
-tarpitted and challenged, and those shadow rules would have blocked; a
-chart of counts steps in whole numbers.
+figures show that step. Point at a figure to pick out its line, click it to
+hide the line. The lower plot, titled *what the rules did*, holds the
+requests blocked, tarpitted and challenged, and, dashed, those shadow rules
+would have blocked; a chart of counts steps in whole numbers.
 
 ### The world map
 

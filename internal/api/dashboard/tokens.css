@@ -29,6 +29,8 @@
   --color-field: oklch(50% 0.012 75); /* a field's rim: 3:1 on paper and paper-2, so the field is seen as one */
   --color-accent: oklch(71.7% 0.098 73); --color-accent-ink: oklch(16% 0.02 72); --color-focus: oklch(71.7% 0.098 73);
   --color-cool: oklch(72% 0.06 235);
+  /* what the rules did, a line each beside the tan of blocked: apart from each other with colour blindness too, and none of them a state's colour */
+  --series-tarpit: oklch(56% 0.1 242); --series-challenge: oklch(78% 0.12 305); --series-shadow: oklch(87% 0.085 175);
   --color-accent-wash: oklch(27% 0.03 72);
   /* the world map: none, then fewer to more requests, one hue (the tan), dark to light on the dark paper */
   --map-0: oklch(30% 0.01 85); --map-1: oklch(41% 0.045 73); --map-2: oklch(51% 0.065 73); --map-3: oklch(61% 0.085 73); --map-4: oklch(71.7% 0.098 73); --map-5: oklch(84% 0.08 80);
