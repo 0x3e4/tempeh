@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-22
+
 ### Added
 
 - `agentic-artex-ua` (block): the attack framework ARTEX by its name as a word of its own in the User-Agent, whatever the role or version (`Artex`, `Mozilla/5.0 (artex-recon)`, `ArtExVerify/2.1`, `artex-auth-pentest`). With `agentic-framework-ua` it covers the User-Agents of the Emerging Threats signatures of December 2026. Other products (`Cartex/1.0`, `smartex-agent`) and contact addresses are left alone.
@@ -3709,7 +3711,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.48.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.49.0...HEAD
+[0.49.0]: https://github.com/0x3e4/tempeh/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/0x3e4/tempeh/compare/v0.47.1...v0.48.0
 [0.47.1]: https://github.com/0x3e4/tempeh/compare/v0.47.0...v0.47.1
 [0.47.0]: https://github.com/0x3e4/tempeh/compare/v0.46.0...v0.47.0
