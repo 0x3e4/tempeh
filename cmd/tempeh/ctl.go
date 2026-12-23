@@ -290,7 +290,11 @@ func cmdCtl(args []string) error {
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl unban <ban-id>")
 		}
-		return c.do("DELETE", "/v1/bans/"+url.PathEscape(rest[0]), nil, nil)
+		if err := c.do("DELETE", "/v1/bans/"+url.PathEscape(rest[0]), nil, nil); err != nil {
+			return err
+		}
+		c.edgeHint(false)
+		return nil
 	case "events":
 		return c.events(rest)
 	case "audit":
@@ -513,6 +517,9 @@ func (c *ctl) status() error {
 		}
 		if e := st.EdgePush; e != nil {
 			fmt.Println(edgePushLine(e))
+			for _, l := range edgePushNotes(e) {
+				fmt.Println("  " + l)
+			}
 		}
 		if b := st.BotLists; b != nil {
 			line := fmt.Sprintf("bot address lists: %d of %d loaded", b.Loaded, b.Sources)
@@ -841,6 +848,9 @@ func (c *ctl) bypass(args []string, mode string) error {
 	}
 	what := bypassWhat(mode)
 	fmt.Printf("%s %s until %s\n", what, b.Host, b.Until.Local().Format(time.DateTime))
+	if mode == "" && b.Host == state.AllHosts {
+		c.edgeHint(true)
+	}
 	return nil
 }
 

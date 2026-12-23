@@ -254,6 +254,10 @@ func cmdRun(args []string) error {
 	}
 	// Where people use the dashboard from, written down while edge_push is
 	// on: a ban of those is not handed on.
+	edgeLists, err := state.NewEdgeLists(stateFile(cfg, "edge-push-lists.json"))
+	if err != nil {
+		return err
+	}
 	signedInFrom, err := state.NewSignedIn(stateFile(cfg, "signed-in.json"))
 	if err != nil {
 		return err
@@ -327,6 +331,7 @@ func cmdRun(args []string) error {
 		offenders.Pend()
 		proofsSeen.Pend()
 		signedInFrom.Pend()
+		edgeLists.Pend()
 		if shares != nil {
 			shares.Pend()
 		}
@@ -352,6 +357,7 @@ func cmdRun(args []string) error {
 			func() error { return offenders.Share(cl.Set("offenders")) },
 			func() error { return proofsSeen.Share(cl.Set("proofs_seen")) },
 			func() error { return signedInFrom.Share(cl.Set("signed_in")) },
+			func() error { return edgeLists.Share(cl.Set("edge_push")) },
 		}
 		if shares != nil {
 			pending = append(pending, func() error { return shares.Share(cl.Set("shares")) })
@@ -794,7 +800,7 @@ func cmdRun(args []string) error {
 			srv.SetLimits(fresh)
 			srv.Feeds.Update(fresh.Feeds.Lists)
 			logDashboardProof(log, dashAuth != nil, current.Load(), fresh)
-			logEdgePush(log, current.Load(), fresh)
+			logEdgePush(log, current.Load(), fresh, cfg, api.NotifyOptions(fresh, secrets.Values()))
 			current.Store(fresh)
 			hub.Look()
 			cl.SetRouting(api.RoutingHash(fresh))
@@ -881,11 +887,15 @@ func cmdRun(args []string) error {
 	}
 	// The bans handed on to a CDN (edge_push): on or off with a reload.
 	pusher := &edgepush.Pusher{Options: func() *edgepush.Options { return edgeOptions(current.Load(), cfg) },
-		Protected: srv.CDN.Prefixes, SignedIn: signedInFrom.From, Bans: bans, Shared: newEdgeShared(cfg, cl),
-		Client: edgepush.NewClient(lookup.PublicOnly()), Node: cfg.Cluster.Node, Log: log}
+		Protected: srv.CDN.Prefixes, SignedIn: signedInFrom.From, Bans: bans, Lists: edgeLists, Shared: newEdgeShared(cfg, cl),
+		// Without all of the bans, or the ranges that are never handed on,
+		// the list would be changed for nothing and back again.
+		Ready: func() bool { return sharedNow.Load() && srv.CDN.Tried() },
+		// While everyone is let in, no more go to the list.
+		Bypassed: func() bool { b, on := bypass.Active(""); return on && b.Mode == "" },
+		Client:   edgepush.NewClient(lookup.PublicOnly()), Tell: tellEdgePush(ctx, cl, srv.Notifier), Node: cfg.Cluster.Node, Log: log}
 	admin.EdgePush, admin.SignedIn = pusher, signedInFrom
-	go pusher.Run(ctx)
-	logEdgePush(log, nil, cfg)
+	logEdgePush(log, nil, cfg, cfg, srv.Notifier.Options())
 	// The CDN lists a worker refreshes (proxy_lists): the last good ones
 	// count until the first download.
 	if err := srv.CDN.Load(); err != nil {
@@ -895,6 +905,7 @@ func cmdRun(args []string) error {
 		go srv.CDN.Run(ctx, cfg.ProxyLists.Refresh, log)
 		log.Info("refreshing CDN address lists", "proxies", names, "every", cfg.ProxyLists.Refresh)
 	}
+	go pusher.Run(ctx)
 	if id := srv.Identity; id != nil {
 		// The last good address lists verify until the first download.
 		if err := id.Ranges.Load(); err != nil {
@@ -1087,6 +1098,9 @@ func cmdRun(args []string) error {
 			}
 			if err := signedInFrom.Refresh(); err != nil {
 				log.Warn("addresses the dashboard is used from not reloaded", "err", err)
+			}
+			if err := edgeLists.Refresh(); err != nil {
+				log.Warn("which lists at the CDN are tempeh's not reloaded", "err", err)
 			}
 			if pseudonyms != nil {
 				if err := pseudonyms.Sync(); err != nil {

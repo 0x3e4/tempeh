@@ -590,7 +590,7 @@ func (a *API) status(w http.ResponseWriter, _ *http.Request) {
 	st.Upstreams = a.Edge.UpstreamTargets()
 	st.TLSLinks = tlslink.Default.List()
 	st.Lookups = a.lookupStates()
-	if rep := a.EdgePush.Report(false); rep.Mode != edgepush.ModeOff {
+	if rep := a.EdgePush.Report(false); !rep.Idle() {
 		st.EdgePush = &rep
 	}
 	if p := a.Edge.Privacy; p != nil {

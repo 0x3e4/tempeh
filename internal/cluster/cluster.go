@@ -380,6 +380,29 @@ func (c *Cluster) Lock(ctx context.Context, name string, ttl time.Duration) (unl
 
 const unlockScript = `if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) end return 0`
 
+// Lead takes the lead name for ttl, or renews it when this worker has it
+// already. It reports whether this worker leads then; an error says nothing
+// about who does.
+func (c *Cluster) Lead(ctx context.Context, name string, ttl time.Duration) (bool, error) {
+	v, err := c.rdb.Do(ctx, "EVAL", leadScript, 1, c.key(name), c.instance, max(ttl.Milliseconds(), 1))
+	if err != nil {
+		return false, err
+	}
+	n, err := v.Int()
+	return n == 1, err
+}
+
+const leadScript = `local who = redis.call("GET", KEYS[1])
+if who and who ~= ARGV[1] then return 0 end
+redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[2])
+return 1`
+
+// Unlead gives the lead name up, if this worker has it.
+func (c *Cluster) Unlead(ctx context.Context, name string) error {
+	_, err := c.rdb.Do(ctx, "EVAL", unlockScript, 1, c.key(name), c.instance)
+	return err
+}
+
 // Claim records name until then, unless a worker did already: it reports
 // whether this worker was first. For things that may happen once in the
 // cluster, such as a signature's nonce.

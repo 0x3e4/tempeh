@@ -147,6 +147,8 @@ Prometheus scrapes `GET /metrics`, with no token unless
 | `tempeh_offender_bans_skipped_total` | repeat offenders left unbanned at `state.offender_bans.max_active` or `per_minute` (their reputation still blocks them) |
 | `tempeh_tls_link_post_quantum` | gauge: `kind` (`upstream`, `redis`, `oidc`, `logs`, `history`, `lookup`, `report`, `alert`, `edge_push`), `target`: whether the latest handshake of a TLS connection the worker opened itself was [post-quantum](post-quantum.md#tempehs-own-connections), 1 or 0 |
 | `tempeh_edge_push_entries`, `tempeh_edge_push_held`, `tempeh_edge_push_list_ok` | gauges, with [`edge_push`](blocking-at-the-cdn.md#blocking-at-the-cdn): bans for the CDN's list, those held back by `reason`, and whether the list could be used at the last look (1 or 0). Every worker counts the same bans, so take `max`, not `sum`; of `tempeh_edge_push_list_ok` take `min` |
+| `tempeh_edge_push_listed`, `tempeh_edge_push_waiting`, `tempeh_edge_push_overdue`, `tempeh_edge_push_overdue_seconds` | gauges: tempeh's entries on the list, changes that wait by `op` (`add`, `remove`), entries that should have been gone for ten minutes, and how long ago the first of them should. Take `max` |
+| `tempeh_edge_push_writes_total` | counter: changes this worker asked Cloudflare for, by `op` and `result` (`taken`, `refused`) |
 | `tempeh_onion_refused_total` | connections to `listen.onion` closed for want of a PROXY header naming a Tor circuit |
 | `tempeh_nel_reports_total`, `tempeh_nel_reports_refused_total` | [network error reports](network-errors.md#network-errors-browsers-report) from browsers kept by this worker, and dropped |
 | `tempeh_page_scripts_reports_total`, `tempeh_page_scripts_reports_refused_total`, `tempeh_page_scripts_flagged_total`, `tempeh_page_scripts_new` | [reports of what a page loaded](page-scripts.md#page-scripts) kept by this worker and dropped, origins it flagged new, and those new and not yet marked known |
@@ -437,8 +439,8 @@ one 401.
 | `GET /v1/cache`, `POST /v1/cache/purge` | viewer / operator | the hosts the [cache](caching.md#caching) keeps, what this worker holds, the purges of the last hour; a purge `{"host": "www.example.com", "path": "/assets/"}` (`*` every host, `*.domain`) for every worker |
 | `GET/POST /v1/hosts`, `DELETE /v1/hosts/{name}` | viewer / admin | the names served |
 | `GET/POST /v1/bans`, `DELETE /v1/bans/{id}` | viewer / operator | bans |
-| `GET /v1/edge-push` | viewer | the bans for the [CDN's list](blocking-at-the-cdn.md#blocking-at-the-cdn) (`entries`), those held back with why (`held_bans`), and the last look at the list (`look`) |
-| `POST /v1/edge-push/sync` | operator | read the CDN's list now; what is wrong with it is in `look.error`. 409 while `edge_push` is off, 503 when another worker is still at it after a minute |
+| `GET /v1/edge-push` | viewer | the bans for the [CDN's list](blocking-at-the-cdn.md#blocking-at-the-cdn) (`entries`), those held back with why (`held_bans`), the last look at the list (`look`), how adding and taking off goes (`adds`, `removals`), and lists still to be emptied (`old`) |
+| `POST /v1/edge-push/sync` | operator | read the CDN's list now; what is wrong with it is in `look.error`. Within a minute of the last look, or while Cloudflare has put tempeh off, the answer is that look. The worker that keeps the list then changes what is due. 409 while `edge_push` is off |
 | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | viewer | [anomalies](anomalies.md#anomalies), how far each host's normal got, the rules made from each, an open one's last hour; one with its minutes and evidence |
 | `GET /v1/attacks`, `GET /v1/attacks/{id}` | viewer | [attacks](attacks.md#attacks) under way and ended this week, in the order they matter (`host`, `kind`, `all=1`, `limit`); one with every list and the same actor's other attacks on the host |
 | `GET /v1/rooms` | viewer | the [waiting rooms](waiting-room.md#watching-it) visited while open (each with its `host` and, for a [room for some paths](waiting-room.md#rooms-for-some-paths), its `room`; inside, capacity, waiting, let in a minute, the event that holds one open) and how each host's upstream copes, as `waiting_room.auto` judges it; the events set (`events`, each with `opens` and `state`: `to_come`, `prequeue`, `on`, `over`); the rooms for some paths as listed (`paths`, each with the `events` that name it) and `except` |
@@ -498,9 +500,10 @@ one 401.
   and `fetched`, when the last good list came (`updated`), and why the last
   download was not taken (`failed`); see
   [Behind a CDN](behind-a-cdn.md#lists-at-run-time);
-- `edge_push`, while it is on: how many bans the CDN's list is to hold
-  (`total`), how many are held back by reason (`held`), and the last look at
-  the list; see [Blocking at the CDN](blocking-at-the-cdn.md#blocking-at-the-cdn).
+- `edge_push`, while it is on or a list still holds entries of tempeh's: how
+  many bans the CDN's list is to hold (`total`), how many are held back by
+  reason (`held`), the last look at the list, and how changing it goes; see
+  [Blocking at the CDN](blocking-at-the-cdn.md#blocking-at-the-cdn).
 
 ### Decision filters
 

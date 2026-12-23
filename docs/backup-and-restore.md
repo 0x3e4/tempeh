@@ -26,7 +26,10 @@ back only whole and as the manifest says, so a snapshot cut short or
 changed on disk is refused, not half restored.
 
 What builds up again by itself is no part of it: bans, repeat offenders,
-rule hits, learned traffic. A bypass, a waiting room, a server drained,
+rule hits, learned traffic. Nor is which entries [at the
+CDN](blocking-at-the-cdn.md#turning-it-off) are tempeh's: before a move to a
+new server without the data directory, set `edge_push.mode: off` and wait
+until the list is empty. A bypass, a waiting room, a server drained,
 a shared link: they end by themselves, and one brought back would be
 wrong. A rule file tempeh wrote is `<id>.yml` holding the one rule
 `<id>`; any other file in the directories was put there by hand, is left

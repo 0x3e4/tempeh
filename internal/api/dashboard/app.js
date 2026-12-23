@@ -5711,6 +5711,7 @@
     mcp: tr("an MCP client banned, unbanned, forgave or challenged everyone, or showed a token that was used before"),
     anomaly: tr("traffic left what is normal for the hour: a rise, a drop or many new visitors, and when it ended"),
     login_unusual: tr("a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels"),
+    edge_push: tr("the list of bans at the CDN cannot be kept: people whose ban is over are still refused there, or new bans do not reach it; and when it is kept again"),
   };
 
   // ---- attacks -----------------------------------------------------------------

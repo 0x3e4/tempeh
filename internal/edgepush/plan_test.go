@@ -137,6 +137,41 @@ func TestPlanSameAddress(t *testing.T) {
 
 // An address in a banned range needs no entry of its own, unless its ban
 // lasts longer or the range comes after it.
+// One machine with a /48 to itself gets no more of the list than a few places,
+// whatever it does to be banned; a person's bans there all count.
+func TestPlanCrowded(t *testing.T) {
+	own := state.OffenderReason + ": x"
+	var bans []state.Ban
+	for i := range 40 {
+		bans = append(bans, ban(i, fmt.Sprintf("2a01:4f8:abcd:%x::/64", i), own, time.Hour))
+	}
+	bans = append(bans, ban(50, "2a01:4f8:abce:1::/64", own, time.Hour), ban(51, "8.8.8.8", own, time.Hour), ban(52, "8.8.8.9", own, time.Hour))
+	for i := range 10 {
+		bans = append(bans, ban(60+i, fmt.Sprintf("2a01:4f8:abcd:ff%02x::/64", i), "by hand", time.Hour))
+	}
+	r := rules()
+	r.Listed = map[netip.Prefix]bool{netip.MustParsePrefix("2a01:4f8:abcd:20::/64"): true}
+	entries, held := Plan(bans, r)
+	n := map[string]int{}
+	for _, e := range entries {
+		p, _ := e.Prefix.Addr().Prefix(48)
+		if !p.Addr().Is4() {
+			n[p.String()+" "+e.Source]++
+		}
+	}
+	if len(entries) != 8+1+2+10 || n["2a01:4f8:abcd::/48 offender"] != 8 || n["2a01:4f8:abcd::/48 manual"] != 10 || len(held) != 32 || held[0].Why != WhyCrowded || held[31].Why != WhyCrowded {
+		t.Fatalf("%v, %d held back", n, len(held))
+	}
+	if !slices.ContainsFunc(entries, func(e Entry) bool { return e.Prefix.String() == "2a01:4f8:abcd:20::/64" }) {
+		t.Fatal("the one on the list already makes room for another")
+	}
+	// A wider ban in effect stands for all of them.
+	wide := append(bans, ban(90, "2a01:4f8::/32", own, 0))
+	if entries, _ := Plan(wide, rules()); len(entries) != 1+2+10 {
+		t.Fatalf("%d entries", len(entries))
+	}
+}
+
 func TestPlanCovered(t *testing.T) {
 	r := rules()
 	wantPlan(t, []state.Ban{
@@ -153,6 +188,26 @@ func TestPlanCovered(t *testing.T) {
 	bans := []state.Ban{ban(1, "8.8.8.8", "", time.Hour), ban(2, "8.8.8.0/24", state.OffenderReason+"x", 2*time.Hour)}
 	r.MaxEntries = 1
 	wantPlan(t, bans, r, []string{"8.8.8.8/32 manual"}, []string{"8.8.8.0/24 full"})
+}
+
+// With no room for all, what is on the list stays before a new ban that is as
+// good: each would push another out else, change after change. A person's ban
+// comes first all the same.
+func TestPlanListed(t *testing.T) {
+	r := rules()
+	r.MaxEntries = 1
+	bans := []state.Ban{ban(1, "8.8.8.8", state.OffenderReason+"x", time.Hour), ban(2, "8.8.4.4", state.OffenderReason+"x", 3*time.Hour)}
+	wantPlan(t, bans, r, []string{"8.8.4.4/32 offender"}, []string{"8.8.8.8 full"})
+	r.Listed = map[netip.Prefix]bool{netip.MustParsePrefix("8.8.8.8/32"): true}
+	wantPlan(t, bans, r, []string{"8.8.8.8/32 offender"}, []string{"8.8.4.4 full"})
+	wantPlan(t, append(bans, ban(3, "1.0.0.1", "", time.Hour)), r, []string{"1.0.0.1/32 manual"}, []string{"8.8.8.8 full", "8.8.4.4 full"})
+	// A wider ban takes the place of one on the list only with a place of its own.
+	wide := []state.Ban{ban(1, "8.8.8.8", state.OffenderReason+"x", time.Hour), ban(2, "8.8.8.0/24", state.OffenderReason+"x", 3*time.Hour)}
+	wantPlan(t, wide, r, []string{"8.8.8.8/32 offender"}, []string{"8.8.8.0/24 full"})
+	r.MaxEntries = 2
+	wantPlan(t, wide, r, []string{"8.8.8.8/32 offender", "8.8.8.0/24 offender"}, nil)
+	r.Listed[netip.MustParsePrefix("8.8.8.0/24")] = true
+	wantPlan(t, wide, r, []string{"8.8.8.0/24 offender"}, []string{"8.8.8.8 covered"})
 }
 
 // Whatever the bans, no entry touches what is protected, there are never

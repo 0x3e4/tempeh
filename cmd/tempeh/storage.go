@@ -67,6 +67,7 @@ func storage(cfg *config.Config, cl *cluster.Cluster, shared *atomic.Bool) func(
 			settings("Hosts, routes, bot rules, bypasses, servers drained or in maintenance", []string{"hosts", "routes", "bot_rules", "bypass", "servers"},
 				stateFile(cfg, "hosts.json"), stateFile(cfg, "routes.json"), stateFile(cfg, "bots.json"), bypassFile(cfg), stateFile(cfg, "servers.json")),
 			settings("Where the dashboard was used from in the last day (edge_push)", []string{"signed_in"}, stateFile(cfg, "signed-in.json")),
+			settings("Which lists at the CDN hold tempeh's bans (edge_push)", []string{"edge_push"}, stateFile(cfg, "edge-push-lists.json")),
 			settings("API tokens (their hashes)", []string{"api_tokens"}, stateFile(cfg, "tokens.json")),
 			settings("Cache purges of the last hour", []string{"cache_purges"}, stateFile(cfg, "cache-purges.json")),
 			settings("Secrets set on the dashboard (Apprise, service keys)", []string{"secrets"}, stateFile(cfg, "secrets.json")),

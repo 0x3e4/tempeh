@@ -1,6 +1,7 @@
 package edgepush
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,13 +33,25 @@ const (
 	maxAnswer = 4 << 20
 	// cloudflareTimeout is for one request.
 	cloudflareTimeout = 20 * time.Second
+	// cloudflareBatch is how many entries one request adds or takes off.
+	// Cloudflare names no limit.
+	cloudflareBatch = 1000
+	// pageTries is how often a page of the list is asked for.
+	pageTries = 3
+)
+
+// The codes of Cloudflare's that say more than the status does.
+const (
+	codeTooFast   = 971   // too many requests
+	codeThrottled = 10040 // too many changes to lists, or one is under way
+	codeFull      = 10020 // the account's lists have room for no more entries
 )
 
 // Cloudflare is an IP list of a Cloudflare account (a custom list), which a
 // rule of the account's zones blocks by.
 type Cloudflare struct {
 	Account, List string // their ids, 32 hex digits (CloudflareID)
-	Token         string // an API token that may read the account's lists
+	Token         string // an API token that may read and edit the account's lists
 }
 
 var (
@@ -58,7 +71,7 @@ func CloudflareID(s string) bool { return cloudflareID.MatchString(s) }
 func CheckCloudflareToken(s string) error {
 	switch {
 	case strings.HasPrefix(s, "cfk_") || cloudflareOldKey.MatchString(s):
-		return errors.New("this is the Global API Key, which may do everything in every account: make an API token that may only read the account's lists")
+		return errors.New("this is the Global API Key, which may do everything in every account: make an API token for the account's lists alone")
 	case !cloudflareToken.MatchString(s):
 		return errors.New("not an API token of Cloudflare's: one line with the token alone")
 	}
@@ -67,13 +80,13 @@ func CheckCloudflareToken(s string) error {
 
 // Listing is what a list at a CDN holds.
 type Listing struct {
-	Name    string // the list's, as rules name it
-	Entries []Listed
-	// Foreign are the entries tempeh did not make, as far as it read: it
-	// stops at the first page with one.
-	Foreign int
-	// Example is one of them.
-	Example string
+	Name    string   // the list's, as rules name it
+	Entries []Listed // those with a mark of tempeh's, whichever tempeh's
+	Foreign int      // how many others there are
+	Example string   // one of them
+	// Unfit is why tempeh adds nothing to a list of this name and
+	// description ("": it does).
+	Unfit string
 }
 
 // Listed is an entry of tempeh's on the list.
@@ -83,24 +96,28 @@ type Listed struct {
 	Mark
 }
 
-// Mark is what tempeh writes as an entry's comment: which ban it is, and
-// until when. It is how tempeh knows its own entries, and what tells a
-// person at the CDN when one was to go, should tempeh be gone. It names no
-// reason: who reads the list there need not know.
+// Mark is what tempeh writes as an entry's comment: which tempeh made it,
+// for which ban, and until when. It is how tempeh knows its own entries, and
+// what tells a person at the CDN when one was to go, should tempeh be gone.
+// It names no reason: who reads the list there need not know.
 type Mark struct {
+	Of    string // the tempeh's id (state.EdgeLists)
 	Ban   string
 	Until time.Time // zero: for good
 }
+
+// ended reports whether the ban the entry was made for is over.
+func (m Mark) ended(now time.Time) bool { return !m.Until.IsZero() && !now.Before(m.Until) }
 
 func (m Mark) String() string {
 	until := "lifted"
 	if !m.Until.IsZero() {
 		until = m.Until.UTC().Format(time.RFC3339)
 	}
-	return "tempeh ban " + m.Ban + " until " + until
+	return "tempeh " + m.Of + " ban " + m.Ban + " until " + until
 }
 
-var markForm = regexp.MustCompile(`^tempeh ban ([0-9a-f]{12}) until (lifted|[0-9TZ:-]{20})$`)
+var markForm = regexp.MustCompile(`^tempeh ([0-9a-f]{8}) ban ([0-9a-f]{12}) until (lifted|[0-9TZ:-]{20})$`)
 
 // ParseMark reads a comment as String writes it.
 func ParseMark(s string) (Mark, bool) {
@@ -108,33 +125,61 @@ func ParseMark(s string) (Mark, bool) {
 	if p == nil {
 		return Mark{}, false
 	}
-	m := Mark{Ban: p[1]}
-	if p[2] == "lifted" {
+	m := Mark{Of: p[1], Ban: p[2]}
+	if p[3] == "lifted" {
 		return m, true
 	}
 	var err error
-	m.Until, err = time.Parse(time.RFC3339, p[2])
+	m.Until, err = time.Parse(time.RFC3339, p[3])
 	return m, err == nil
 }
 
 // APIError is an answer of the CDN's API that is no yes.
 type APIError struct {
 	Status int           // the HTTP status
+	Code   int           // the API's own, 0 without one
 	Detail string        // what the API said of it
 	Retry  time.Duration // when to ask again, if it said so
+	Write  bool          // of a change to the list
 }
 
+// Throttled reports whether the API was asked too much, whoever by.
+func (e *APIError) Throttled() bool {
+	return e.Status == http.StatusTooManyRequests || e.Code == codeThrottled || e.Code == codeTooFast
+}
+
+// Full reports whether the account's lists have room for no more.
+func (e *APIError) Full() bool {
+	return e.Write && (e.Code == codeFull || strings.Contains(e.Detail, "maximum number of items"))
+}
+
+// Refused reports whether the token is not good for what was asked.
+func (e *APIError) Refused() bool {
+	return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
+}
+
+// Error says what it means. What the API said of a change is left out, as
+// it may name an address of the list's: Detail has it.
 func (e *APIError) Error() string {
 	s := "Cloudflare answered " + strconv.Itoa(e.Status)
-	switch e.Status {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		s += ": the token may not read this list (it takes Account Filter Lists: Read on this account, and this server's address if the token is bound to one)"
-	case http.StatusNotFound:
-		s += ": no such list in this account (edge_push.cloudflare.account_id, list_id)"
-	case http.StatusTooManyRequests:
+	switch {
+	case e.Write && e.Throttled():
+		s = "Cloudflare throttles changes to the lists of this account, made by hand too: there is nothing to do but wait"
+	case e.Full():
+		s = "the lists of this account have room for no more entries: lower edge_push.max_entries, or empty other lists"
+	case e.Write && e.Refused():
+		s += ": the token may read this list but not change it: it takes the permission Account Filter Lists: Edit, which a token of the account's own calls Account Rule Lists: Edit"
+	case e.Refused():
+		s += ": the token may not read this list (it takes the permission Account Filter Lists: Read on this account, for mode: on Edit too, and this server's address if the token is bound to one)"
+	case e.Throttled():
 		s += ": too many requests, which all of your user's tools at Cloudflare count towards"
+	case e.Status == http.StatusNotFound:
+		s += ": no such list in this account (edge_push.cloudflare.account_id, list_id)"
 	}
-	if e.Detail != "" {
+	switch {
+	case e.Write && e.Code != 0:
+		s += " (code " + strconv.Itoa(e.Code) + ")"
+	case !e.Write && e.Detail != "":
 		s += ": " + e.Detail
 	}
 	return s
@@ -143,26 +188,47 @@ func (e *APIError) Error() string {
 // Client asks the CDNs' APIs.
 type Client struct {
 	http *http.Client
-	base string // CloudflareAPI, or a test's server
+	base string        // CloudflareAPI, or a test's server
+	rest time.Duration // before a page is asked for again
 }
 
 // NewClient is a client over transport. It follows no redirect: the token
 // goes where it was meant to and nowhere else.
 func NewClient(transport http.RoundTripper) *Client {
-	return &Client{base: CloudflareAPI, http: &http.Client{Timeout: cloudflareTimeout, Transport: tlslink.Transport(tlslink.EdgePush, transport),
+	return &Client{base: CloudflareAPI, rest: time.Second, http: &http.Client{Timeout: cloudflareTimeout, Transport: tlslink.Transport(tlslink.EdgePush, transport),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// Read reads the list. It refuses one that holds no addresses, and one
-// with more entries than tempeh ever has.
-func (c *Client) Read(ctx context.Context, l Cloudflare) (*Listing, error) {
-	path := "/accounts/" + l.Account + "/rules/lists/" + l.List
-	var list struct {
-		Name  string `json:"name"`
-		Kind  string `json:"kind"`
-		Items int    `json:"num_items"`
+// listPath is where the list l is in the API.
+func listPath(l Cloudflare) string { return "/accounts/" + l.Account + "/rules/lists/" + l.List }
+
+// unfit is why nothing is added to a list of this name and description.
+// Taking the id of the wrong list must not fill it with the addresses of
+// attackers: a rule may let in whoever is on it, which the API does not say.
+func unfit(name, description string) string {
+	s := strings.ToLower(name + " " + description)
+	switch {
+	case strings.Contains(s, "crowdsec"):
+		return "has crowdsec in its name or description, and Cloudflare lets such a list be changed once a day only: make another one for tempeh"
+	case !strings.Contains(s, "tempeh"):
+		return "does not say that it is for tempeh: write tempeh into its description at Cloudflare, once you are sure that no rule lets in who is on it"
 	}
-	if _, err := c.get(ctx, l.Token, path, nil, &list); err != nil {
+	return ""
+}
+
+// Read reads the list to its end, whatever it finds there. It refuses one
+// that holds no addresses, and one with more entries than tempeh ever has.
+// With an error there may still be a Listing: what was read before. each, if
+// not nil, is called before every page, and ends the reading with its error.
+func (c *Client) Read(ctx context.Context, l Cloudflare, each func() error) (*Listing, error) {
+	path := listPath(l)
+	var list struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Kind        string `json:"kind"`
+		Items       int    `json:"num_items"`
+	}
+	if _, err := c.do(ctx, l.Token, http.MethodGet, path, nil, nil, &list); err != nil {
 		return nil, err
 	}
 	switch {
@@ -171,7 +237,7 @@ func (c *Client) Read(ctx context.Context, l Cloudflare) (*Listing, error) {
 	case list.Items > maxListed:
 		return nil, fmt.Errorf("the list %q holds %d entries, more than tempeh ever makes: give tempeh a list of its own", plain(list.Name, 60), list.Items)
 	}
-	out := &Listing{Name: plain(list.Name, 60)}
+	out := &Listing{Name: plain(list.Name, 60), Unfit: unfit(list.Name, list.Description)}
 	cursor := ""
 	for range maxListed/cloudflarePage + 1 {
 		var items []struct {
@@ -183,9 +249,14 @@ func (c *Client) Read(ctx context.Context, l Cloudflare) (*Listing, error) {
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
-		next, err := c.get(ctx, l.Token, path+"/items", q, &items)
+		if each != nil {
+			if err := each(); err != nil {
+				return out, err
+			}
+		}
+		next, err := c.page(ctx, l.Token, path+"/items", q, &items)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		for _, it := range items {
 			m, mine := ParseMark(it.Comment)
@@ -198,32 +269,138 @@ func (c *Client) Read(ctx context.Context, l Cloudflare) (*Listing, error) {
 			}
 			out.Entries = append(out.Entries, Listed{ID: it.ID, Prefix: p, Mark: m})
 		}
-		if len(out.Entries) > maxListed { // whatever num_items and per_page said
-			return nil, errTooMany
-		}
-		if next == "" || out.Foreign > 0 {
+		n := len(out.Entries) + out.Foreign
+		switch {
+		case n > maxListed: // whatever num_items and per_page said
+			return out, errTooMany
+		case next == "" && n < list.Items:
+			return out, fmt.Errorf("Cloudflare gave only %d of the %d entries of the list %q", n, list.Items, out.Name)
+		case next == "":
 			return out, nil
-		}
-		if next == cursor {
-			return nil, errors.New("Cloudflare's answer goes round in circles: the same page of the list twice")
+		case next == cursor:
+			return out, errors.New("Cloudflare's answer goes round in circles: the same page of the list twice")
 		}
 		cursor = next
 	}
-	return nil, errTooMany
+	return out, errTooMany
+}
+
+// page reads a page of the list, again if that fails and trying again may
+// help: without it, what is on the later ones stays unknown.
+func (c *Client) page(ctx context.Context, token, path string, q url.Values, items any) (next string, err error) {
+	for i := range pageTries {
+		if i > 0 && rest(ctx, c.rest) != nil {
+			break
+		}
+		next, err = c.do(ctx, token, http.MethodGet, path, q, nil, items)
+		var a *APIError
+		if err == nil || errors.As(err, &a) && a.Status < 500 {
+			break
+		}
+	}
+	return next, err
+}
+
+// rest waits for d, or until ctx ends.
+func rest(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// Add puts entries on the list. One that is there already gets the new
+// comment. Cloudflare carries it out later: Operation says when, by the id
+// returned ("": it named none).
+func (c *Client) Add(ctx context.Context, l Cloudflare, entries []Listed) (op string, err error) {
+	type item struct {
+		IP      string `json:"ip"`
+		Comment string `json:"comment"`
+	}
+	items := make([]item, 0, len(entries))
+	for _, e := range entries {
+		ip := e.Prefix.String()
+		if e.Prefix.IsSingleIP() {
+			ip = e.Prefix.Addr().String()
+		}
+		items = append(items, item{IP: ip, Comment: e.Mark.String()})
+	}
+	return c.change(ctx, l, http.MethodPost, items)
+}
+
+// Remove takes the entries with these ids of the CDN's off the list, as Add
+// puts them on.
+func (c *Client) Remove(ctx context.Context, l Cloudflare, ids []string) (op string, err error) {
+	type item struct {
+		ID string `json:"id"`
+	}
+	items := make([]item, 0, len(ids))
+	for _, id := range ids {
+		items = append(items, item{id})
+	}
+	return c.change(ctx, l, http.MethodDelete, map[string]any{"items": items})
+}
+
+func (c *Client) change(ctx context.Context, l Cloudflare, method string, body any) (string, error) {
+	var op struct {
+		ID string `json:"operation_id"`
+	}
+	if _, err := c.do(ctx, l.Token, method, listPath(l)+"/items", nil, body, &op); err != nil {
+		return "", err
+	}
+	if !CloudflareID(op.ID) { // it goes into a path
+		return "", nil
+	}
+	return op.ID, nil
+}
+
+// Operation asks how a change of the account's lists goes: whether it came
+// to its end, and the error with which it failed.
+func (c *Client) Operation(ctx context.Context, l Cloudflare, op string) (done bool, err error) {
+	var o struct {
+		Status string `json:"status"`
+		Error  string `json:"error"`
+	}
+	_, err = c.do(ctx, l.Token, http.MethodGet, "/accounts/"+l.Account+"/rules/lists/bulk_operations/"+op, nil, nil, &o)
+	var a *APIError
+	switch {
+	case errors.As(err, &a) && a.Status == http.StatusNotFound:
+		return true, nil // long over: the list says what came of it
+	case err != nil:
+		return false, err
+	case o.Status == "failed":
+		return true, &APIError{Status: http.StatusOK, Detail: plain(o.Error, 200), Write: true}
+	}
+	return o.Status == "completed", nil
 }
 
 var errTooMany = errors.New("the list holds more entries than tempeh ever makes: give tempeh a list of its own")
 
-// get reads a path of the API into result, and returns the cursor of the
-// next page.
-func (c *Client) get(ctx context.Context, token, path string, q url.Values, result any) (string, error) {
+// do asks a path of the API and reads the answer into result; it returns the
+// cursor of the next page.
+func (c *Client) do(ctx context.Context, token, method, path string, q url.Values, body, result any) (string, error) {
 	u := c.base + path
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	var send io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return "", err
+		}
+		send = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, send)
 	if err != nil {
 		return "", err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -237,7 +414,7 @@ func (c *Client) get(ctx context.Context, token, path string, q url.Values, resu
 		return "", errors.New("Cloudflare's API was not reached: " + scrub(err.Error(), token))
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return "", errors.New("Cloudflare's answer broke off: " + scrub(err.Error(), token))
 	}
@@ -254,11 +431,11 @@ func (c *Client) get(ctx context.Context, token, path string, q url.Values, resu
 			} `json:"cursors"`
 		} `json:"result_info"`
 	}
-	jerr := json.Unmarshal(body, &a)
-	if resp.StatusCode != http.StatusOK || jerr == nil && !a.Success {
-		e := &APIError{Status: resp.StatusCode}
+	jerr := json.Unmarshal(answer, &a)
+	if resp.StatusCode/100 != 2 || jerr == nil && !a.Success {
+		e := &APIError{Status: resp.StatusCode, Write: method != http.MethodGet}
 		if len(a.Errors) > 0 {
-			e.Detail = plain(scrub(a.Errors[0].Message, token), 200)
+			e.Code, e.Detail = a.Errors[0].Code, plain(scrub(a.Errors[0].Message, token), 200)
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			e.Retry = time.Duration(min(s, 24*3600)) * time.Second
@@ -266,7 +443,7 @@ func (c *Client) get(ctx context.Context, token, path string, q url.Values, resu
 		return "", e
 	}
 	switch {
-	case len(body) > maxAnswer:
+	case len(answer) > maxAnswer:
 		return "", errors.New("Cloudflare's answer is too large to be a page of a list")
 	case jerr != nil:
 		return "", errors.New("Cloudflare's answer is not what its API gives")

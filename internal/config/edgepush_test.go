@@ -46,8 +46,8 @@ func TestEdgePushSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := c.EdgePushOptions()
-	if o.Mode != edgepush.ModeDryRun || o.Resync != 15*time.Minute || o.Cloudflare != (edgepush.Cloudflare{Account: id, List: id, Token: token}) ||
-		o.Rules.MinTTL != 10*time.Minute || o.Rules.MaxEntries != 5000 || !slices.Equal(o.Rules.Sources, state.BanSources) {
+	if o.Mode != edgepush.ModeDryRun || o.Resync != 15*time.Minute || o.MaxAdds != 500 || o.Cloudflare != (edgepush.Cloudflare{Account: id, List: id, Token: token}) ||
+		o.Rules.MinTTL != 30*time.Minute || o.Rules.MaxEntries != 5000 || !slices.Equal(o.Rules.Sources, state.BanSources) {
 		t.Fatalf("defaults: %+v", o)
 	}
 	for _, p := range []string{"198.51.100.7/32", "8.8.8.0/24", "9.9.9.9/32", "2001:db8:1::/48", "173.245.48.0/20"} {
@@ -69,14 +69,39 @@ func TestEdgePushSettings(t *testing.T) {
 		t.Fatalf("%+v, %v", c, err)
 	}
 
+	// Off, the token is still read if it can be: what is left at the CDN is
+	// taken off with it.
+	c, err = loadIn(t, dir, "edge_push: {mode: off, "+cf(id, id, good)+"}")
+	if err != nil || c.EdgePush.On() || c.EdgePushOptions().Cloudflare.Token != token {
+		t.Fatalf("off, with a token: %v", err)
+	}
+	for _, file := range []string{"/nowhere", write("bad", "s3cret")} {
+		if c, err := loadIn(t, dir, "edge_push: {mode: off, "+cf(id, id, file)+"}"); err != nil || c.EdgePush.Cloudflare.Token != "" {
+			t.Fatalf("off, with a token that is none: %v", err)
+		}
+	}
+
+	// On takes a place where the workers keep what they put on the list.
+	on := "edge_push: {mode: on, max_adds_per_hour: 100, resync: 1h, " + cf(id, id, good) + "}"
+	if _, err := loadIn(t, dir, on); err == nil || !strings.Contains(err.Error(), "state.bans_file") {
+		t.Fatalf("on, with nowhere to keep it: %v", err)
+	}
+	for _, where := range []string{"state: {bans_file: '" + filepath.ToSlash(filepath.Join(dir, "bans.json")) + "'}\n", "cluster: {node: a, redis: {url: 'redis://redis.example.com:6379'}}\n"} {
+		if c, err := loadIn(t, dir, where+on); err != nil || c.EdgePushOptions().Mode != edgepush.ModeOn || c.EdgePushOptions().MaxAdds != 100 {
+			t.Fatalf("on, with %s: %v", where, err)
+		}
+	}
+
 	// Off, no source is asked for: the error for none says to set that.
 	if c, err := loadIn(t, dir, "edge_push: {mode: off, sources: []}"); err != nil || c.EdgePush.On() {
 		t.Fatalf("off, with no source: %v", err)
 	}
 
 	for want, text := range map[string]string{
-		"on is not there yet":          "mode: on",
-		"neither off nor dry_run":      "mode: push",
+		"none of off, dry_run and on":  "mode: push",
+		"resync must be at most 1h":    "mode: on, resync: 2h",
+		"max_adds_per_hour must be":    "max_adds_per_hour: 0",
+		"from 1 to 5000":               "max_adds_per_hour: 5001",
 		"name at least one of":         "mode: dry_run, sources: []",
 		`"feeds" is none of`:           "sources: [manual, feeds]",
 		"min_ttl must be":              "min_ttl: 30s",

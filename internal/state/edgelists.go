@@ -1,0 +1,143 @@
+package state
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// EdgeKept is an entry of EdgeLists.
+type EdgeKept struct {
+	At time.Time `json:"at"`
+}
+
+// EdgeList is a list at a CDN: its account's id and its own.
+type EdgeList struct{ Account, List string }
+
+// maxEdgeLists bounds the table: there is one id and one list as a rule.
+const maxEdgeLists = 16
+
+// EdgeLists keeps what edge_push has to know of the lists at a CDN whatever
+// happens to a worker: the ids that mark an entry there as this tempeh's,
+// and the lists that may hold such entries. Without the first tempeh would
+// take its own entries for another's, without the second nobody would take
+// them off once edge_push is off. Next to the bans, or in Redis with
+// cluster.redis.
+//
+// An id is never dropped: should two have come about, the entries of both
+// are tempeh's.
+type EdgeLists struct {
+	r *Records[EdgeKept]
+}
+
+var edgeKey = regexp.MustCompile(`^(id [0-9a-f]{8}|list [0-9a-f]{32} [0-9a-f]{32})$`)
+
+// NewEdgeLists loads the table from file if it exists ("" keeps it in
+// memory).
+func NewEdgeLists(file string) (*EdgeLists, error) {
+	r, err := newRecords(file, maxEdgeLists, func(key string, e EdgeKept) bool {
+		return edgeKey.MatchString(key) && !e.At.IsZero()
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	r.fresh = true // an id another worker made a moment ago counts
+	return &EdgeLists{r: r}, nil
+}
+
+// IDs are this tempeh's, sorted: the first marks new entries.
+func (e *EdgeLists) IDs() []string {
+	if e == nil {
+		return nil
+	}
+	return edgeIDs(e.r.Snapshot())
+}
+
+func edgeIDs(m map[string]EdgeKept) []string {
+	var out []string
+	for k := range m {
+		if id, ok := strings.CutPrefix(k, "id "); ok {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// ID is the one that marks new entries, made now if there is none.
+func (e *EdgeLists) ID() (string, error) {
+	if ids := e.IDs(); len(ids) > 0 {
+		return ids[0], nil
+	}
+	b := make([]byte, 4)
+	rand.Read(b)
+	id := hex.EncodeToString(b)
+	entry := map[string]EdgeKept{"id " + id: {At: time.Now().UTC()}}
+	err := e.r.change(func(m map[string]EdgeKept) (put, del []string, err error) {
+		if ids := edgeIDs(m); len(ids) > 0 {
+			id = ids[0]
+			return nil, nil, nil
+		}
+		m["id "+id] = entry["id "+id]
+		return []string{"id " + id}, nil, nil
+	}, entry)
+	return id, err
+}
+
+// Lists are those that may hold entries of this tempeh's, sorted.
+func (e *EdgeLists) Lists() []EdgeList {
+	if e == nil {
+		return nil
+	}
+	var out []EdgeList
+	for k := range e.r.Snapshot() {
+		if f := strings.Fields(k); f[0] == "list" {
+			out = append(out, EdgeList{Account: f[1], List: f[2]})
+		}
+	}
+	slices.SortFunc(out, func(a, b EdgeList) int { return strings.Compare(a.key(), b.key()) })
+	return out
+}
+
+func (l EdgeList) key() string { return "list " + l.Account + " " + l.List }
+
+// Keep writes down that l may hold entries of this tempeh's from now on.
+func (e *EdgeLists) Keep(l EdgeList) error {
+	if _, ok := e.r.Snapshot()[l.key()]; ok {
+		return nil
+	}
+	return e.r.Put(map[string]EdgeKept{l.key(): {At: time.Now().UTC()}}, true)
+}
+
+// Drop forgets l: it holds none any more.
+func (e *EdgeLists) Drop(l EdgeList) error {
+	_, err := e.r.Remove(l.key())
+	return err
+}
+
+// Pend and Refresh are those of the shared tables (Records).
+func (e *EdgeLists) Pend()          { e.r.Pend() }
+func (e *EdgeLists) Refresh() error { return e.r.Refresh() }
+
+// Share is that of the shared tables, but what this worker had of its own
+// stays, when the others have a table already: entries at the CDN marked with
+// its id would be nobody's otherwise.
+func (e *EdgeLists) Share(st Store) error {
+	had := e.r.Snapshot()
+	if err := e.r.Share(st); err != nil {
+		return err
+	}
+	now, lacks := e.r.Snapshot(), map[string]EdgeKept{}
+	for k, v := range had {
+		if _, ok := now[k]; !ok {
+			lacks[k] = v
+		}
+	}
+	if len(lacks) == 0 {
+		return nil
+	}
+	return e.r.Put(lacks, true)
+}

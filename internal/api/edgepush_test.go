@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -44,10 +43,11 @@ func (e *env) withEdgePush(comment *string) {
 		}
 		io.WriteString(w, `{"success":true,"result":{"name":"tempeh_blocks","kind":"ip","num_items":1}}`)
 	})
+	lists, _ := state.NewEdgeLists("")
 	e.a.SignedIn, _ = state.NewSignedIn("")
 	e.a.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	e.a.EdgePush = &edgepush.Pusher{Options: func() *edgepush.Options { return e.a.Config().EdgePushOptions() },
-		Protected: e.a.Edge.CDN.Prefixes, SignedIn: e.a.SignedIn.From, Bans: e.a.Edge.Bans,
+		Protected: e.a.Edge.CDN.Prefixes, SignedIn: e.a.SignedIn.From, Bans: e.a.Edge.Bans, Lists: lists,
 		Client: edgepush.NewClient(cloudflareTo{list}), Log: e.a.Log}
 }
 
@@ -66,8 +66,13 @@ func TestEdgePushAPI(t *testing.T) {
 		t.Fatalf("%+v", st.EdgePush)
 	}
 
-	comment := edgepush.Mark{Ban: "0123456789ab"}.String()
+	comment := ""
 	e.withEdgePush(&comment)
+	of, err := e.a.EdgePush.Lists.ID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	comment = edgepush.Mark{Of: of, Ban: "0123456789ab"}.String()
 	e.a.Edge.Bans.Add("ip", "8.8.8.8", "scans", time.Hour)
 	e.a.Edge.Bans.Add("cidr", "104.16.0.0/16", "a CDN's", time.Hour)
 	if code := e.call("POST", "/v1/edge-push/sync", "reader", nil, nil); code != 403 {
@@ -78,7 +83,8 @@ func TestEdgePushAPI(t *testing.T) {
 		t.Fatalf("%d %+v", code, rep)
 	}
 	comment = "our office"
-	if code := e.call("POST", "/v1/edge-push/sync", "admin", nil, &rep); code != 200 || !strings.Contains(rep.Look.Error, "tempeh did not make") {
+	e.a.EdgePush.Now = func() time.Time { return time.Now().Add(2 * time.Minute) } // a look of a moment ago would do
+	if code := e.call("POST", "/v1/edge-push/sync", "admin", nil, &rep); code != 200 || !strings.Contains(rep.Look.Error, "tempeh did not make") || rep.Look.Example != "9.9.9.9" {
 		t.Fatalf("%d %+v", code, rep.Look)
 	}
 	e.call("GET", "/v1/status", "reader", nil, &st)
@@ -97,28 +103,28 @@ func TestEdgePushAPI(t *testing.T) {
 	}
 }
 
-// busyShared is what workers share while another one looks.
-type busyShared struct{}
-
-func (busyShared) Load(context.Context) ([]byte, error) { return nil, nil }
-func (busyShared) Save(context.Context, []byte) error   { return nil }
-func (busyShared) Lock(time.Duration) (func(), error)   { return nil, edgepush.ErrBusy }
-
-// While another worker looks, a look asked for is put off.
-func TestEdgePushSyncBusy(t *testing.T) {
+// Off, a list that still holds tempeh's bans stays in the status: they are
+// refused there until it is empty.
+func TestEdgePushOffNotEmpty(t *testing.T) {
 	e := setup(t)
 	comment := "x"
 	e.withEdgePush(&comment)
-	e.a.EdgePush.Shared = busyShared{}
-	req, _ := http.NewRequest("POST", e.admin.URL+"/v1/edge-push/sync", nil)
-	req.Header.Set("Authorization", "Bearer admin")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
+	id := strings.Repeat("0a", 16)
+	if err := e.a.EdgePush.Lists.Keep(state.EdgeList{Account: id, List: id}); err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 503 || resp.Header.Get("Retry-After") != "60" || !strings.Contains(string(b), "another worker") {
-		t.Fatalf("%d %v %s", resp.StatusCode, resp.Header, b)
+	on := e.a.Config
+	e.a.Config = func() *config.Config { c := *on(); c.EdgePush.Mode = "off"; return &c }
+	var st Status
+	if e.call("GET", "/v1/status", "reader", nil, &st); st.EdgePush == nil || st.EdgePush.Mode != "off" || len(st.EdgePush.Old) != 1 {
+		t.Fatalf("%+v", st.EdgePush)
+	}
+	if err := e.a.EdgePush.Lists.Drop(state.EdgeList{Account: id, List: id}); err != nil {
+		t.Fatal(err)
+	}
+	st = Status{}
+	if e.call("GET", "/v1/status", "reader", nil, &st); st.EdgePush != nil {
+		t.Fatalf("%+v", st.EdgePush)
 	}
 }
 

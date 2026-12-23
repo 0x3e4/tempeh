@@ -1529,6 +1529,7 @@ self.tempehText = {
   "farther from its last login than anyone travels in the time between": "与上次登录的距离超过这段时间内任何人能到达的范围",
   "its last good login from {country}, at least {km} km away, {minutes} min before": "上次成功登录来自 {country}，相距至少 {km} 公里，{minutes} 分钟前",
   "a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels": "成功登录来自其账户从未登录过的国家/地区、数据中心或 Tor，或与上次登录的距离超过任何人能到达的范围",
+  "the list of bans at the CDN cannot be kept: people whose ban is over are still refused there, or new bans do not reach it; and when it is kept again": "CDN 上的封禁列表无法保持最新：封禁已结束的人在那里仍被拒绝，或新的封禁未能送达；以及恢复正常时",
   "Logins from a country, a data centre or Tor their account never logged in from, once it had a few good logins": "账户已有数次成功登录后，来自其从未登录过的国家/地区、数据中心或 Tor 的登录",
   "Network errors browsers reported": "浏览器报告的网络错误",
   "the name did not resolve": "名称无法解析",

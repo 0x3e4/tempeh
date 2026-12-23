@@ -14,18 +14,28 @@ import (
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/edgepush"
 	"github.com/0x3e4/tempeh/internal/flock"
+	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // edgeShared is what the workers keep together of edge_push: the last look
-// at the CDN's list, next to the bans or in Redis, and the lock that lets
-// one worker look at a time.
+// at the CDN's list, next to the bans or in Redis, and which of them leads,
+// the one that writes the list. Only Run's goroutine asks for the lead.
 type edgeShared struct {
 	file string           // without cl
 	cl   *cluster.Cluster // nil: the workers share the directory
+	held func()           // gives the lead up; without cl
 }
 
-const edgeLookKey = "edge_push:look"
+const (
+	edgeLookKey = "edge_push:look"
+	edgeLeadKey = "edge_push:lead"
+	// edgeLease is how long the lead lasts in Redis without being renewed.
+	// It counts for edgeSpare less, so that what a worker began under it is
+	// over before another one leads.
+	edgeLease = 2 * time.Minute
+	edgeSpare = 30 * time.Second
+)
 
 // newEdgeShared is nil when the workers share nothing: then each looks for
 // itself, and there is only one.
@@ -60,31 +70,90 @@ func (s *edgeShared) Save(ctx context.Context, data []byte) error {
 	return s.cl.PutFor(ctx, edgeLookKey, string(data), 48*time.Hour)
 }
 
-func (s *edgeShared) Lock(wait time.Duration) (func(), error) {
-	var unlock func()
-	var err error
-	if s.cl == nil {
-		unlock, err = flock.TryLock(s.file+".lock", wait)
-	} else {
-		unlock, err = workerLock(s.cl, "edge-push", "", wait)
+func (s *edgeShared) Lead(ctx context.Context) (time.Time, error) {
+	began := time.Now()
+	if s.cl != nil {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		leads, err := s.cl.Lead(ctx, edgeLeadKey, edgeLease)
+		if err != nil || !leads {
+			return time.Time{}, err
+		}
+		return began.Add(edgeLease - edgeSpare), nil
 	}
-	if errors.Is(err, flock.ErrLocked) {
-		return nil, edgepush.ErrBusy
+	if s.held == nil {
+		// The kernel gives it up when this process is gone, however it ends.
+		held, err := flock.TryLock(s.file+".lock", 0)
+		if errors.Is(err, flock.ErrLocked) {
+			return time.Time{}, nil
+		}
+		if err != nil {
+			return time.Time{}, err
+		}
+		s.held = held
 	}
-	return unlock, err
+	return began.Add(edgeLease - edgeSpare), nil
 }
 
+func (s *edgeShared) Free(ctx context.Context) (bool, error) {
+	if s.cl == nil {
+		held, _ := flock.Held(s.file + ".lock") // no such file: nobody ever led
+		return !held, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	who, err := s.cl.Get(ctx, edgeLeadKey)
+	return who == "", err
+}
+
+func (s *edgeShared) Yield() {
+	if s.cl == nil {
+		if s.held != nil {
+			s.held()
+			s.held = nil
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = s.cl.Unlead(ctx, edgeLeadKey) // or it runs out
+}
+
+// tellEdgePush sends a message of edge_push's, by one of the workers.
+func tellEdgePush(ctx context.Context, cl *cluster.Cluster, n *notify.Notifier) func(string, notify.Event) {
+	return func(key string, ev notify.Event) {
+		if claimed(ctx, cl, key) {
+			n.Notify(ev)
+		}
+	}
+}
+
+// cloudflareFree is how many entries the lists of an account may have, but
+// on the Enterprise plan.
+const cloudflareFree = 10_000
+
 // edgeOptions are the settings of edge_push as now has them. How addresses
-// are kept goes by the start, as everywhere (privacy.addresses).
+// are kept goes by the start, as everywhere (privacy.addresses). So does
+// where tempeh writes down which entries are its own: without a place for
+// that the list is only looked at, or they would stay on it for good after a
+// restart.
 func edgeOptions(now, start *config.Config) *edgepush.Options {
 	o := now.EdgePushOptions()
 	o.NoAddress = start.Privacy.Addresses == "pseudonymize"
+	if o.Mode == edgepush.ModeOn && !edgeKept(start) {
+		o.Mode = edgepush.ModeDryRun
+	}
 	return o
 }
 
+func edgeKept(start *config.Config) bool {
+	return start.State.BansFile != "" || start.Cluster.Redis.URL != ""
+}
+
 // logEdgePush says how edge_push is set, at the start (was is nil) and when
-// a reload changed it, and what looks wrong about it that is no error.
-func logEdgePush(log *slog.Logger, was, cfg *config.Config) {
+// a reload changed it, and what looks wrong about it that is no error. n is
+// where messages go to.
+func logEdgePush(log *slog.Logger, was, cfg, start *config.Config, n notify.Options) {
 	if was != nil && reflect.DeepEqual(was.EdgePush, cfg.EdgePush) {
 		return
 	}
@@ -96,7 +165,24 @@ func logEdgePush(log *slog.Logger, was, cfg *config.Config) {
 		return
 	}
 	log.Info("edge_push", "mode", e.Mode, "provider", "cloudflare", "list", e.Cloudflare.ListID, "sources", e.Sources)
+	if e.Mode == edgepush.ModeOn {
+		if !edgeKept(start) {
+			log.Warn("edge_push: mode: on counts from the next start, and is a dry run until then: tempeh was started without state.bans_file and cluster.redis, so it cannot write down which entries at the CDN are its own")
+		}
+		if n.AppriseURL == "" || !slices.Contains(n.Events, notify.EdgePush) {
+			log.Warn("edge_push: nobody is told when the CDN goes on refusing people whose ban is over: set notify.apprise_url, and edge_push in notify.events")
+		}
+		if cfg.Cluster.Redis.URL != "" && cfg.State.BansFile == "" {
+			log.Warn("edge_push: which entries at the CDN are tempeh's is kept in Redis alone: should Redis lose its data, they stay on the list; set state.bans_file")
+		}
+	}
+	if e.MaxEntries > cloudflareFree {
+		log.Warn("edge_push: Cloudflare takes 10,000 entries in all lists of an account together, below its Enterprise plan", "max_entries", e.MaxEntries)
+	}
 	if !slices.Contains(cfg.NamedProxies(), "cloudflare") {
 		log.Warn("edge_push: trusted_proxies does not name cloudflare: behind Cloudflare tempeh then takes its addresses for its clients', and with no Cloudflare in front its list blocks nobody")
+	} else if proof, ok := cfg.Proof("cloudflare"); !ok || !proof.Require {
+		// The addresses Cloudflare's servers connect from are every customer's.
+		log.Warn("edge_push: anyone with a Cloudflare account can send requests that seem to come from someone else, and have that person banned, at the CDN too: set proxy_proof.cloudflare with require: true")
 	}
 }

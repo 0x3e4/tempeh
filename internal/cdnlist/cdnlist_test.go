@@ -320,6 +320,32 @@ func TestListsLoadRefused(t *testing.T) {
 	}
 }
 
+// What is never to be banned is known once each list was tried: fetched,
+// refused, or read from the cache.
+func TestListsTried(t *testing.T) {
+	srv, _ := lists(t, map[string]*atomic.Value{"/a": val(ranges(1, 10))})
+	builtIn := map[string][]netip.Prefix{"one": {netip.MustParsePrefix("11.1.0.0/24")}, "two": {netip.MustParsePrefix("11.2.0.0/24")}}
+	cache := filepath.Join(t.TempDir(), "cdn.json")
+	l := testLists(t, srv, cache, builtIn, "one", "two")
+	if l.Tried() {
+		t.Error("tried before any download")
+	}
+	l.Refresh(context.Background()) // two is not to be had
+	if st := l.Status(); !l.Tried() || st[0].Fetched == 0 || st[1].Failed == "" {
+		t.Errorf("after a download: %v, %+v", l.Tried(), st)
+	}
+	for want, names := range map[bool][]string{true: {"one"}, false: {"one", "two"}} {
+		again := testLists(t, srv, cache, builtIn, names...)
+		if err := again.Load(); err != nil || again.Tried() != want {
+			t.Errorf("%q from the cache: %v, %v; want %v", names, again.Tried(), err, want)
+		}
+	}
+	var none *Lists
+	if !none.Tried() || !testLists(t, srv, "", builtIn).Tried() {
+		t.Error("no list to try, and not tried")
+	}
+}
+
 func TestListsFetchRefused(t *testing.T) {
 	srv, _ := lists(t, map[string]*atomic.Value{"/a": val(ranges(1, 10))})
 	builtIn := map[string][]netip.Prefix{"one": {netip.MustParsePrefix("11.1.0.0/24")}}

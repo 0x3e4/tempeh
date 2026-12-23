@@ -28,6 +28,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/certs"
 	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/cost"
+	"github.com/0x3e4/tempeh/internal/edgepush"
 	"github.com/0x3e4/tempeh/internal/engine"
 	"github.com/0x3e4/tempeh/internal/events"
 	"github.com/0x3e4/tempeh/internal/feed"
@@ -1126,7 +1127,7 @@ func Default() *Config {
 	c.Kernel.MaxEntries = 100_000
 	c.Kernel.IncludeBans = true
 	c.Kernel.NeverEscalate = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"}
-	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync, notify.RuleSource, notify.MCP, notify.Anomaly}
+	c.Notify.Events = []string{notify.Escalation, notify.AttackStart, notify.Bypass, notify.ReloadError, notify.SigmaSync, notify.RuleSource, notify.MCP, notify.Anomaly, notify.EdgePush}
 	c.Notify.Batch = 30 * time.Second
 	c.Notify.Timeout = 10 * time.Second
 	c.Notify.AttackBlocksPerMin = 300
@@ -1575,11 +1576,16 @@ func Load(path string) (*Config, error) {
 	if v := os.Getenv("TEMPEH_APPRISE_URLS"); v != "" {
 		c.Notify.URLs = strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' })
 	}
+	if c.EdgePush.Mode == edgepush.ModeOn && c.State.BansFile == "" && c.Cluster.Redis.URL == "" {
+		return nil, errors.New("edge_push.mode: on needs state.bans_file or cluster.redis: which entries at the CDN are tempeh's is kept there, and nobody would take them off after a restart otherwise")
+	}
+	var kinds []string
+	for _, k := range notify.Kinds {
+		kinds = append(kinds, k.Kind)
+	}
 	for _, e := range c.Notify.Events {
-		switch e {
-		case notify.Escalation, notify.AttackStart, notify.Bypass, notify.Ban, notify.ReloadError, notify.SigmaSync, notify.RuleSource, notify.MCP, notify.Anomaly:
-		default:
-			return nil, fmt.Errorf("notify.events: unknown event %q (escalation, attack, bypass, ban, reload_error, sigma_sync, rule_source, mcp, anomaly)", e)
+		if !slices.Contains(kinds, e) {
+			return nil, fmt.Errorf("notify.events: unknown event %q (%s)", e, strings.Join(kinds, ", "))
 		}
 	}
 	if _, err := logship.ParseLevel(c.Logging.Level); err != nil {

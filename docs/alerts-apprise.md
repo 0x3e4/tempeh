@@ -47,7 +47,7 @@ APPRISE_URLS=discord://webhook_id/webhook_token ntfy://ntfy.sh/my-topic   # for 
 notify:
   apprise_url: http://apprise:8000
   urls: []                 # or the server's own (APPRISE_STATELESS_URLS)
-  events: [escalation, attack, bypass, reload_error, sigma_sync, rule_source, mcp, anomaly]   # also: ban, login_unusual, page_script
+  events: [escalation, attack, bypass, reload_error, sigma_sync, rule_source, mcp, anomaly, edge_push]   # also: ban, login_unusual, page_script
   batch: 30s
   attack_blocks_per_min: 300
 ```
@@ -81,6 +81,7 @@ addresses, whoever set the server; an Apprise server on the same host
 | `anomaly` | traffic left what is normal for the hour, a host's anomalies in one message, and again when they ended ([Anomalies](anomalies.md#anomalies)) |
 | `login_unusual` | a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels in the time between, once an hour per account at most ([Unusual logins](logins.md#unusual-logins)) |
 | `page_script` | a site's pages ran a script from an origin new to them, or sent data to one, as several networks' browsers reported, with the pages and addresses; 5 an hour per host at most. Also once a day when a host's inventory is full ([Page scripts](page-scripts.md#new-origins)) |
+| `edge_push` | the [list of bans at the CDN](blocking-at-the-cdn.md#when-cloudflare-throttles) cannot be kept: people whose ban is over are still refused there for 15 minutes, or new bans do not reach it for an hour. Or no worker keeps it. Again each day, and once it is kept again. It names no address |
 | `ban` | a ban was added on the dashboard, through the API or with `tempeh ctl ban` (off by default) |
 
 What a message looks like:

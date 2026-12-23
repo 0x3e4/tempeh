@@ -1536,6 +1536,7 @@ self.tempehText = {
   "farther from its last login than anyone travels in the time between": "plus loin de sa dernière connexion que quiconque ne voyage dans l’intervalle",
   "its last good login from {country}, at least {km} km away, {minutes} min before": "sa dernière connexion réussie depuis {country}, à au moins {km} km, {minutes} min avant",
   "a good login came from a country, a data centre or Tor its account never logged in from, or farther from its last one than anyone travels": "une connexion réussie est venue d’un pays, d’un centre de données ou de Tor d’où son compte ne s’est jamais connecté, ou de plus loin de la précédente que quiconque ne voyage",
+  "the list of bans at the CDN cannot be kept: people whose ban is over are still refused there, or new bans do not reach it; and when it is kept again": "la liste des bannissements chez le CDN ne peut plus être tenue à jour : des personnes dont le bannissement est terminé y sont encore refusées, ou les nouveaux n’y arrivent pas ; et quand elle l’est de nouveau",
   "Logins from a country, a data centre or Tor their account never logged in from, once it had a few good logins": "Connexions depuis un pays, un centre de données ou Tor d’où leur compte ne s’est jamais connecté, une fois qu’il a eu quelques connexions réussies",
   "Network errors browsers reported": "Erreurs réseau signalées par les navigateurs",
   "the name did not resolve": "le nom n’a pas été résolu",

@@ -462,6 +462,39 @@ func TestSecretAndLock(t *testing.T) {
 	}
 }
 
+// One worker leads at a time; it renews its lead, and nobody else gives it up.
+func TestLead(t *testing.T) {
+	ws, prefix := workers(t, 2)
+	ctx := context.Background()
+	lead := func(w int, ttl time.Duration, want bool) {
+		t.Helper()
+		if got, err := ws[w].Lead(ctx, "x:lead", ttl); err != nil || got != want {
+			t.Fatalf("%d leads: %v, %v; want %v", w, got, err, want)
+		}
+	}
+	lead(0, 300*time.Millisecond, true)
+	lead(1, time.Minute, false)
+	lead(0, time.Minute, true) // renewed: past the first ttl
+	time.Sleep(400 * time.Millisecond)
+	lead(1, time.Minute, false)
+	if err := ws[1].Unlead(ctx, "x:lead"); err != nil {
+		t.Fatal(err)
+	}
+	lead(1, time.Minute, false)
+	if err := ws[0].Unlead(ctx, "x:lead"); err != nil {
+		t.Fatal(err)
+	}
+	lead(1, 200*time.Millisecond, true)
+	time.Sleep(400 * time.Millisecond) // gone without a word
+	lead(0, time.Minute, true)
+	// The same worker started again is another one: what it began before may
+	// still be under way.
+	again := connect(t, prefix, "a")
+	if got, err := again.Lead(ctx, "x:lead", time.Minute); err != nil || got {
+		t.Fatalf("a worker started again leads at once: %v, %v", got, err)
+	}
+}
+
 // wipe deletes every key under prefix, as a Redis restarting without its
 // data would.
 func wipe(t *testing.T, prefix string) {

@@ -57,7 +57,7 @@
 | `internal/stats` | per-minute aggregates and top-N tables for reporting |
 | `internal/tlslink` | the TLS connections tempeh opens itself (upstream, Redis, OIDC, log system, lookups): each target's latest handshake, post-quantum or classical |
 | `internal/verify` | verification of crawler claims: address lists, reverse DNS, Web Bot Auth |
-| `internal/edgepush` | bans for a list at the CDN (edge_push): which are handed on and which are held back, reading the list at Cloudflare, one worker at a time |
+| `internal/edgepush` | bans for a list at the CDN (edge_push): which are handed on and which are held back (`plan.go`), Cloudflare's API (`cloudflare.go`), and the one worker that keeps the list (`keeper.go`) |
 | `internal/cdnlist` | the address lists of the CDNs trusted_proxies knows by name: where they come from, what is refused, and their refresh while tempeh runs (proxy_lists) |
 | `internal/kernel` | nftables enforcer (`tempeh enforce`) |
 | `internal/nel` | the network error reports browsers send (Network Error Logging): the policy headers, the checks, the counts |

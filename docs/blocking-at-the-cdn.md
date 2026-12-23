@@ -1,18 +1,27 @@
 # Blocking at the CDN
 
 Behind a CDN, a banned client still reaches you: the CDN passes its
-requests on, and tempeh refuses each one. `edge_push` is for handing the
-bans of addresses on to the CDN, so it refuses them at its edge.
+requests on, and tempeh refuses each one. `edge_push` hands the bans of
+addresses on to a list at Cloudflare, and a rule there refuses them at its
+edge.
+
+It takes load off your server and your line. It protects nothing more: every
+ban holds in tempeh too, whatever becomes of the list.
 
 > [!IMPORTANT]
-> This release is the first half. It reads a list at Cloudflare and shows
-> which bans the list would hold and which stay here. It writes nothing
-> there, so no visitor is refused by it. `mode: on` is not accepted yet.
+> Who is refused at the CDN never reaches tempeh, so tempeh cannot let them
+> back in. When a ban ends or is lifted, it has to take the address off the
+> list, and Cloudflare may put that off, as a rule for minutes and now and
+> then for a day or longer. See [When Cloudflare throttles](#when-cloudflare-throttles)
+> before you turn it on.
 
 ```yaml
 trusted_proxies: [cloudflare]
+proxy_proof:                                         # see below
+  cloudflare: {header: X-Origin-Proof, secret_file: /run/secrets/cdn-proof, require: true}
+state: {bans_file: /data/bans.json}                  # or cluster.redis
 edge_push:
-  mode: dry_run                                      # off (the default) or dry_run
+  mode: dry_run                                      # off (the default), dry_run or on
   cloudflare:
     account_id: 0123456789abcdef0123456789abcdef
     list_id: fedcba9876543210fedcba9876543210
@@ -22,16 +31,23 @@ edge_push:
 A reload takes changes up. The settings are only in tempeh.yaml: neither
 the dashboard nor a restored snapshot changes which list refuses clients.
 
+**Set up `proxy_proof` first**, with `require: true`. Without it anyone with
+a Cloudflare account can send you requests that seem to come from someone
+else, and get that person banned: with a list, at the CDN too. tempeh warns
+at the start while it is missing. See [Prove it is your
+account](behind-a-cdn.md#prove-it-is-your-account).
+
 ## Setting it up at Cloudflare
 
 1. **A list for tempeh alone.** In the account's *Settings*, under
-   *Lists*, create a new list of IP addresses, such as `tempeh_blocks`,
-   and leave it empty. The Free plan has one list with 10,000 entries.
-2. **A token that may only read lists.** Create an API token with the one
-   permission *Account Filter Lists: Read*, and under *Client IP address
-   filtering* allow only your server's address. Put it alone into the
-   file `token_file` names. tempeh refuses the Global API Key, which may
-   do everything.
+   *Lists*, create a new list of IP addresses with `tempeh` in its name or
+   description, such as `tempeh_blocks`, and leave it empty. The Free plan
+   has one list with 10,000 entries.
+2. **A token for lists.** Create an API token with the permissions *Account
+   Filter Lists: Read* and *Edit*, and under *Client IP address filtering*
+   allow only your servers' addresses. For a token of the account's own,
+   Cloudflare calls them *Account Rule Lists*. A dry run needs *Read* alone.
+   Put the token alone into the file `token_file` names.
 3. **The ids.** The account's id is on the overview page of each of its
    domains, under *API*. The lists' ids come from the API:
 
@@ -40,6 +56,9 @@ curl -H "Authorization: Bearer $(cat cloudflare-lists)" \
   https://api.cloudflare.com/client/v4/accounts/<account_id>/rules/lists
 ```
 
+The token reaches every list of the account, as Cloudflare has none for a
+single one. tempeh refuses the Global API Key, which may do everything.
+
 Then look:
 
 ```sh
@@ -47,11 +66,37 @@ tempeh ctl edge-push        # the bans for the list, those held back, how the li
 tempeh ctl edge-push sync   # read the list now, not at the next resync
 ```
 
-tempeh accepts a list only if every entry on it is its own; it knows them
-by their comment, `tempeh ban 3f9a… until 2027-01-02T12:00:00Z`. So an
-allow list named by mistake is refused, unless it is empty: that looks
-like a new list. Make sure that no rule which lets clients in (*Skip*,
-*Allow*) uses tempeh's list.
+Whatever Cloudflare put off stays put off: `sync` then shows the last look, as
+it does within a minute of one.
+
+tempeh uses a list only if every entry on it is its own. It knows them by
+their comment, `tempeh 1a2b3c4d ban 3f9a… until 2027-01-02T12:00:00Z`, where
+`1a2b3c4d` stands for this tempeh. So an allow list named by mistake is
+refused, and so is one another tempeh uses: give each its own. Make sure
+that no rule which lets clients in (*Skip*, *Allow*) uses the list.
+
+## Turning it on
+
+Leave `dry_run` on for a day. It shows what the list would hold, and tempeh
+learns where the dashboard is used from, so as not to hand that on.
+
+Then set `mode: on` and reload. tempeh fills the list with at most
+`max_adds_per_hour` bans in an hour.
+
+The list refuses nobody yet. For that, each domain needs a rule, under
+*Security rules*, *Create rule*, *Custom rules*, with this expression:
+
+```text
+ip.src in $tempeh_blocks
+```
+
+As its action take *Managed Challenge* first. A person who is on the list
+too long then gets through, with a click at most, and scripts do not.
+*Block* spares you the most, and refuses that person until the entry is
+gone.
+
+With several workers, update all of them before you set `mode: on`, and
+give all the same settings and the same token.
 
 ## What is handed on
 
@@ -68,11 +113,16 @@ in whom it never sees, so these stay in tempeh, where they hold as ever:
 | `protected` | touches one of `trusted_proxies`, a CDN tempeh knows, `never`, `kernel.never_escalate` or `dashboard.mcp.allow_from` |
 | `signed_in` | touches an address the dashboard was used from in the last 24 hours |
 | `covered` | is inside another ban that lasts as long and comes first |
+| `crowded` | is one of tempeh's own, and eight others in the same IPv6 /48 are for the list already |
 | `full` | is beyond `max_entries` |
 
 When there is no room for all, bans a person made come first, then those
 of [MCP clients](mcp-access-to-tempeh.md#mcp-access-to-tempeh), then
-tempeh's own; among those, the longest first.
+tempeh's own; among those, the ones on the list already, then the longest.
+A ban with less than five minutes left is not put on the list any more.
+
+`crowded` keeps one machine from filling the list. An IPv6 /48 has 65,536
+networks, and each can get itself banned.
 
 `signed_in` keeps you from being locked out of the dashboard you would
 lift the ban on. For it, tempeh writes down the addresses the dashboard is
@@ -84,32 +134,91 @@ down.
 Someone who has not used it for a day is not covered: put fixed addresses
 into `never`.
 
+## How the list is kept
+
+One worker keeps the list, and another takes over when it is gone. A lifted
+ban is off the list in one or two minutes when all goes well, one that ended
+in up to five. Before every change tempeh reads the list again, and a change
+counts only once the list shows it.
+
+An entry's comment may name an older ban of the same address, or its end.
+What counts is the ban in tempeh, not the comment.
+
+While [everyone is let in](cli.md) by a bypass, no ban is added. Those on the
+list stay refused at the CDN: to let them in too, switch off the rule there.
+
+## When Cloudflare throttles
+
+Cloudflare throttles changes to an account's lists, those made by hand too.
+It publishes limits far above what tempeh does, but accounts were throttled
+well below them, some for more than a day. No number is safe for certain,
+so tempeh changes little at a time and waits longer after each refusal, up to
+an hour.
+
+While it lasts, people whose ban is over stay refused at the CDN. tempeh
+then adds nobody else, so that no more people are caught by it later. After 15
+minutes it [sends an alert](alerts-apprise.md#alerts-apprise) of the kind `edge_push`,
+and again each day.
+
+**To let these people in at once, switch off the rule at Cloudflare** that
+uses the list. That is no change to a list, so the throttle does not reach
+it.
+
+If you cannot accept that risk, use *Managed Challenge* in the rule, or raise
+`min_ttl`: fewer and longer bans mean fewer changes. Never put the word
+`crowdsec` into the list's name or description. Cloudflare then allows it one
+change a day, and tempeh refuses such a list.
+
+## Turning it off
+
+Set `mode: off` and reload, but leave `cloudflare` and the token in place.
+tempeh takes its entries off the list and says so in `tempeh ctl status`. Ten
+minutes after the last one it looks once more, as a change Cloudflare made late
+may have put some there, and then forgets the list. Only when the status says
+nothing of it any more, remove the token.
+
+It starts at once if the worker that kept the list is the one that is turned
+off, and ten minutes after the last one kept it otherwise: with several
+workers, another may still have it on. `mode: dry_run` empties the list as
+well.
+
+Do the same before you name another account, and before you go back to
+0.54.0 or older, which does not start with `mode: on`. Another list of the
+same account can be named at any time: tempeh empties the old one.
+
+If tempeh is gone and its entries are not, delete the rule, then the list.
+
 ## Settings
 
 | Key | Default | |
 | --- | --- | --- |
-| `mode` | `off` | `dry_run` reads the list and shows what it would hold |
+| `mode` | `off` | `dry_run` reads the list and shows what it would hold; `on` keeps it so |
 | `cloudflare` | | `account_id`, `list_id`, `token_file` |
 | `sources` | all four | `manual`: made by a person, a confirmed proposal too; `mcp`: by an MCP client itself; `offender`: [repeat offenders](how-a-decision-is-made.md#repeat-offenders); `canary`: the [agent canary](ai-bots-and-agents.md#the-agent-canary) |
-| `min_ttl` | `10m` | shorter bans stay here; 1m to 720h |
+| `min_ttl` | `30m` | shorter bans stay here; 1m to 720h |
 | `max_entries` | `5000` | 1 to 50000; Cloudflare's Free plan takes 10,000 in all |
+| `max_adds_per_hour` | `500` | 1 to 5000; the last tenth is kept for bans a person made |
 | `never` | | addresses and ranges that are never handed on |
-| `resync` | `15m` | how often the list is read; 5m to 24h |
+| `resync` | `15m` | how often the list is read; 5m to 24h, with `mode: on` at most 1h |
 
-With several workers one of them reads the list and the others learn of
-it, through the data directory or Redis. Workers with a token of their own
-each read it themselves.
+`mode: on` needs `state.bans_file` or `cluster.redis`: tempeh writes down
+there which entries are its own. If neither was set when tempeh started, a
+reload is not enough: it stays a dry run until the next start. With Redis set `state.bans_file` too, or
+they stay on the list should Redis lose its data.
 
 A list that cannot be used is read again after 5 minutes, or when
 Cloudflare asks for it, at most an hour later. The worker that finds it so
 says why in its log, once until the list is right again.
 
 The state is in `GET /v1/edge-push`, `/v1/status` and the
-[metrics](reporting-and-grafana.md#prometheus-and-grafana) `tempeh_edge_push_*`.
+[metrics](reporting-and-grafana.md#prometheus-and-grafana)
+`tempeh_edge_push_*`. The one to watch is `tempeh_edge_push_overdue`: the
+entries that should have been gone for ten minutes.
 
 ## With pseudonymized addresses
 
 `privacy.addresses: pseudonymize` and `edge_push` go together. A ban
-always keeps its address, as blocking needs it. In a dry run none leaves
-tempeh. When the list holds an entry tempeh did not make, the error then
-does not name its address.
+always keeps its address, as blocking needs it. With `mode: on` the banned
+addresses go to Cloudflare, with the ban's id and its end, never with its
+reason; in a dry run none leaves tempeh. When the list holds an entry tempeh
+did not make, tempeh then does not say which.

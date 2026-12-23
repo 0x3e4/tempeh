@@ -16,16 +16,13 @@ func (a *API) getEdgePush(w http.ResponseWriter, _ *http.Request) {
 }
 
 // syncEdgePush looks at the list now. What is wrong with it is in the
-// answer (look.error), not a failure of the request.
+// answer (look.error), not a failure of the request. Nothing is changed at
+// the CDN before the answer: the worker that keeps the list does so next.
 func (a *API) syncEdgePush(w http.ResponseWriter, r *http.Request) {
 	err := a.EdgePush.Look(r.Context(), true)
 	switch {
 	case errors.Is(err, edgepush.ErrOff):
 		writeErr(w, http.StatusConflict, err.Error())
-		return
-	case errors.Is(err, edgepush.ErrBusy):
-		w.Header().Set("Retry-After", "60")
-		writeErr(w, http.StatusServiceUnavailable, err.Error())
 		return
 	case err != nil:
 		failed(w, err)

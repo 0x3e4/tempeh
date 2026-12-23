@@ -20,6 +20,7 @@ privacy:
 | MCP grants (`mcp-grants.json`, Redis) and sign-in requests waiting for one | for where a grant was allowed from, a pseudonym of the /24 or /48 that stays the same across days; for a waiting request, the pseudonym |
 | Bans (`bans.json`) and the kernel blocklist | **the address** (below) |
 | Where the dashboard was used from in the last day (`signed-in.json`, or Redis), written down while [`edge_push`](blocking-at-the-cdn.md#blocking-at-the-cdn) is on; each goes at most 25 hours after its last use | **the address** (IPv6: its /64), so that a ban of it is not handed on to the CDN |
+| The list at Cloudflare, with [`edge_push`](blocking-at-the-cdn.md#blocking-at-the-cdn) on: the bans handed on, until each ends | **the address**, the ban's id and its end |
 | Rules made with *always allow* | the address in their condition; their id and title a pseudonym |
 | What the rules see, countries and networks (ASN) | the address, in memory, for the request at hand |
 

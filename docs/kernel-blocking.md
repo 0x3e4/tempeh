@@ -14,9 +14,9 @@ sudo nft list table inet tempeh                   # the rules, with drop counter
 Without Docker, run `sudo tempeh enforce -ports 80,443 -token-file /path/read.token`.
 `-dry-run` prints the nftables script instead of applying it.
 
-Behind a CDN the kernel sees only the CDN's addresses. A dry run shows
-which bans a list at Cloudflare would hold instead, though tempeh does not
-write it yet: [Blocking at the CDN](blocking-at-the-cdn.md#blocking-at-the-cdn).
+Behind a CDN the kernel sees only the CDN's addresses. There, a list at
+Cloudflare can refuse the banned ones instead:
+[Blocking at the CDN](blocking-at-the-cdn.md#blocking-at-the-cdn).
 
 ## What goes to the kernel
 

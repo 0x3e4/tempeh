@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [Blocking at the CDN](docs/blocking-at-the-cdn.md), second half: with `edge_push.mode: on` tempeh keeps a list at Cloudflare as its bans are, and a rule there refuses the banned addresses before they reach your server. One worker writes, reads the list before every change and counts a change only once the list shows it. Entries whose ban is over come off first; while they cannot, nothing is added. With `mode: off` tempeh takes its entries off again. Read [When Cloudflare throttles](docs/blocking-at-the-cdn.md#when-cloudflare-throttles) before you turn it on.
+- tempeh warns while `edge_push` is on and `proxy_proof.cloudflare` is not required: anyone with a Cloudflare account could get someone else banned at the CDN.
+- Alerts of the kind `edge_push`: people whose ban is over are still refused at the CDN, new bans do not reach it, nobody keeps it, and when it is kept again. On by default; add it if you list `notify.events` yourself.
+- Metrics `tempeh_edge_push_listed`, `_waiting`, `_overdue`, `_overdue_seconds` and `_writes_total`.
+- `tempeh ctl unban` and `tempeh ctl bypass all` say so when the CDN goes on refusing people for a while.
+
+### Changed
+
+- `edge_push.min_ttl` is 30 minutes by default, not 10: a dry run hands on fewer bans than before. The list at Cloudflare needs `tempeh` in its name or description.
+- Of tempeh's own bans in one IPv6 /48 at most eight are for the list; the others are held back as `crowded`.
+- `POST /v1/edge-push/sync` no longer answers 503 while another worker reads the list. Within a minute of the last look, or while Cloudflare has put tempeh off, it answers with that look.
+- An entry tempeh did not make is in `look.example`, not in `look.error`.
+
+### Fixed
+
+- `notify.events` in tempeh.yaml takes `login_unusual` and `page_script`, as the docs said. tempeh did not start with them.
+- Workers whose settings name two lists no longer read both again and again.
+
 ## [0.54.0] - 2026-12-23
 
 ### Added

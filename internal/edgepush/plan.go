@@ -30,6 +30,9 @@ type Rules struct {
 	MaxEntries int            // at most so many
 	Protected  []netip.Prefix // a ban that touches one of these stays here
 	SignedIn   []netip.Prefix // where people signed in to the dashboard come from
+	// Listed is what the CDN's list holds already, as last read: with no
+	// room for all, a new ban does not push out one that is as good.
+	Listed map[netip.Prefix]bool
 }
 
 // Entry is a ban as the CDN's list is to hold it.
@@ -39,7 +42,8 @@ type Entry struct {
 	Source string       `json:"source"`
 	Until  time.Time    `json:"until,omitzero"` // zero: for good
 
-	rank int // the best rank of the bans of these addresses
+	rank   int  // the best rank of the bans of these addresses
+	listed bool // Rules.Listed
 }
 
 // Held is a ban held back, and why (one of Whys).
@@ -60,11 +64,17 @@ const (
 	WhyProtected = "protected"  // touches what must never be refused (Rules.Protected)
 	WhySignedIn  = "signed_in"  // someone signed in to the dashboard from there
 	WhyCovered   = "covered"    // another ban, which comes first, holds the same addresses for as long
+	WhyCrowded   = "crowded"    // beyond maxNear bans of tempeh's own in one IPv6 /48
 	WhyFull      = "full"       // beyond edge_push.max_entries
 )
 
 // Whys are the reasons above, for what counts by them.
-var Whys = []string{WhyNoAddress, WhySource, WhyShort, WhyWide, WhyNotPublic, WhyProtected, WhySignedIn, WhyCovered, WhyFull}
+var Whys = []string{WhyNoAddress, WhySource, WhyShort, WhyWide, WhyNotPublic, WhyProtected, WhySignedIn, WhyCovered, WhyCrowded, WhyFull}
+
+// maxNear is how many bans tempeh made by itself in one IPv6 /48 go to the
+// list. One machine can have as many addresses as it likes there and get each
+// banned: they would take the room, and the hour's changes, from all others.
+const maxNear = 8
 
 // Plan is what the CDN's list is to hold of the bans in effect, those that
 // count first when there is no room for all first, and what is held back.
@@ -101,7 +111,7 @@ func Plan(bans []state.Ban, r Rules) ([]Entry, []Held) {
 			hold(ban, WhySignedIn)
 		default:
 			taken[ban.ID] = ban
-			e := Entry{Prefix: p, Ban: ban.ID, Source: source, Until: ban.Expires, rank: rank(source)}
+			e := Entry{Prefix: p, Ban: ban.ID, Source: source, Until: ban.Expires, rank: rank(source), listed: r.Listed[p]}
 			if was, twice := one[p]; twice {
 				// The one that lasts longest stands for all of them, in the
 				// best place of any.
@@ -117,13 +127,21 @@ func Plan(bans []state.Ban, r Rules) ([]Entry, []Held) {
 	}
 
 	entries := []Entry{}
+	near := map[netip.Prefix]int{}
 	for _, e := range slices.SortedFunc(maps.Values(one), first) {
+		var network netip.Prefix // to count by, if to be counted
+		if e.rank == rankOwn && !e.Prefix.Addr().Is4() && e.Prefix.Bits() >= 48 {
+			network, _ = e.Prefix.Addr().Prefix(48)
+		}
 		switch {
 		case covered(e, one):
 			drop(e, WhyCovered)
+		case network.IsValid() && near[network] >= maxNear:
+			drop(e, WhyCrowded)
 		case len(entries) >= r.MaxEntries:
 			drop(e, WhyFull)
 		default:
+			near[network]++
 			entries = append(entries, e)
 		}
 	}
@@ -132,15 +150,29 @@ func Plan(bans []state.Ban, r Rules) ([]Entry, []Held) {
 }
 
 // first orders the entries by which counts first when there is no room for
-// all: those a person decided on, then those that last longer, then the
-// wider.
+// all: those a person decided on, then those on the list already, then
+// those that last longer, then the wider.
 func first(a, b Entry) int {
 	return cmp.Or(
 		cmp.Compare(a.rank, b.rank),
+		boolFirst(a.listed, b.listed),
 		later(b.Until, a.Until),
 		cmp.Compare(a.Prefix.Bits(), b.Prefix.Bits()),
 		a.Prefix.Addr().Compare(b.Prefix.Addr()))
 }
+
+func boolFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
+}
+
+// rankOwn is the place of tempeh's own bans.
+const rankOwn = 2
 
 // rank is a source's place: a person's bans, an MCP client's, tempeh's own.
 func rank(source string) int {
@@ -150,7 +182,7 @@ func rank(source string) int {
 	case state.FromMCP:
 		return 1
 	}
-	return 2
+	return rankOwn
 }
 
 // later compares two ends, the zero time being never: 1 when a is the
@@ -170,7 +202,8 @@ func later(a, b time.Time) int {
 // covered reports whether a wider entry of all holds the addresses of e, for
 // as long and counting first: then e says nothing more, and takes a place.
 // The wider one comes before e when there is no room for all, so it is
-// never left out while e would have had a place.
+// never left out while e would have had a place; and one on the list stays
+// until the wider one is there too.
 func covered(e Entry, all map[netip.Prefix]Entry) bool {
 	for bits := e.Prefix.Bits() - 1; bits >= widest(e.Prefix); bits-- {
 		p, err := e.Prefix.Addr().Prefix(bits)

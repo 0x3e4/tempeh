@@ -402,6 +402,23 @@ func (l *Lists) Status() Status {
 	return out
 }
 
+// Tried reports whether each list is there, from the cache or fetched, or
+// could not be had: before that, Prefixes may lack ranges that are only a
+// moment away.
+func (l *Lists) Tried() bool {
+	if l == nil {
+		return true
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	for _, n := range l.names {
+		if l.lists[n].Fetched.IsZero() && l.failed[n] == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // Prefixes are the ranges of every list fetched, for what must never be
 // banned as a CDN's address is not.
 func (l *Lists) Prefixes() []netip.Prefix {
