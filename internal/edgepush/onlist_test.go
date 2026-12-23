@@ -83,12 +83,12 @@ func TestOnList(t *testing.T) {
 	if r := b.Report(false); r.Look.Entries != 3 {
 		t.Fatalf("%+v", r.Look)
 	}
-	b.opt.Cloudflare.List = strings.Repeat("0b", 16)
+	b.opt.List.ID = strings.Repeat("0b", 16)
 	wantOnList(t, b, "8.8.8.8 ?", "8.8.4.4 ?", "9.9.9.9 ?", "9.9.9.10 ?")
 	if r := b.Report(true); len(r.Old) != 1 || r.Old[0].Known != nil || r.Old[0].Entries != 3 {
 		t.Fatalf("%+v", r.Old)
 	}
-	b.opt.Cloudflare.List = l.List
+	b.opt.List.ID = l.ID
 	// A dry run puts nothing there.
 	b.opt.Mode = ModeDryRun
 	wantOnList(t, b, "8.8.8.8 ?", "8.8.4.4 ?", "9.9.9.9 ?", "9.9.9.10 ?")

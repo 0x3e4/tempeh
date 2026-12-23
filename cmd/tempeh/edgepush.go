@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -128,10 +129,6 @@ func tellEdgePush(ctx context.Context, cl *cluster.Cluster, n *notify.Notifier) 
 	}
 }
 
-// cloudflareFree is how many entries the lists of an account may have, but
-// on the Enterprise plan.
-const cloudflareFree = 10_000
-
 // edgeOptions are the settings of edge_push as now has them. How addresses
 // are kept goes by the start, as everywhere (privacy.addresses). So does
 // where tempeh writes down which entries are its own: without a place for
@@ -164,7 +161,7 @@ func logEdgePush(log *slog.Logger, was, cfg, start *config.Config, n notify.Opti
 		}
 		return
 	}
-	log.Info("edge_push", "mode", e.Mode, "provider", "cloudflare", "list", e.Cloudflare.ListID, "sources", e.Sources)
+	log.Info("edge_push", "mode", e.Mode, "provider", e.CDN(), "list", e.List().ID, "sources", e.Sources)
 	if e.Mode == edgepush.ModeOn {
 		if !edgeKept(start) {
 			log.Warn("edge_push: mode: on counts from the next start, and is a dry run until then: tempeh was started without state.bans_file and cluster.redis, so it cannot write down which entries at the CDN are its own")
@@ -176,8 +173,9 @@ func logEdgePush(log *slog.Logger, was, cfg, start *config.Config, n notify.Opti
 			log.Warn("edge_push: which entries at the CDN are tempeh's is kept in Redis alone: should Redis lose its data, they stay on the list; set state.bans_file")
 		}
 	}
-	if e.MaxEntries > cloudflareFree {
-		log.Warn("edge_push: Cloudflare takes 10,000 entries in all lists of an account together, below its Enterprise plan", "max_entries", e.MaxEntries)
+	cdn := edgepush.CDNs[e.CDN()]
+	if e.MaxEntries > cdn.Room {
+		log.Warn(fmt.Sprintf("edge_push: %s takes %d entries %s", cdn.Name, cdn.Room, cdn.RoomIn), "max_entries", e.MaxEntries)
 	}
 	// trusted_proxies and proxy_proof are as the start has them.
 	automatic := slices.ContainsFunc(e.Sources, func(s string) bool { return s != state.FromPerson })
@@ -185,7 +183,11 @@ func logEdgePush(log *slog.Logger, was, cfg, start *config.Config, n notify.Opti
 		if automatic {
 			log.Warn("edge_push: only bans a person made are handed on: " + unprovenCDNs(cdns))
 		}
-	} else if !slices.Contains(start.NamedProxies(), "cloudflare") {
+	} else if slices.Contains(start.NamedProxies(), e.CDN()) {
+		return
+	} else if e.CDN() == edgepush.Cloudflare {
 		log.Warn("edge_push: trusted_proxies does not name cloudflare. Behind a Cloudflare Tunnel that is right. Behind a proxy of your own that reads the visitor from Cloudflare's headers, anyone with a Cloudflare account can get someone else banned: set sources: [manual]. With no Cloudflare in front the list blocks nobody")
+	} else {
+		log.Warn(fmt.Sprintf("edge_push: trusted_proxies does not name %s. With no %s in front the list blocks nobody. Behind a proxy of your own that reads the visitor from %s's headers, anyone with an account there can get someone else banned: set sources: [manual]", e.CDN(), cdn.Name, cdn.Name))
 	}
 }

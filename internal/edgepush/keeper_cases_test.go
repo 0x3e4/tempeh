@@ -18,7 +18,7 @@ import (
 
 // twoLists are two of one account: bad answers for the list by its id with
 // that status.
-func twoLists(t *testing.T) (first, second *fakeCloudflare, c *Client, l Cloudflare, bad map[string]int) {
+func twoLists(t *testing.T) (first, second *fakeCloudflare, c *Client, l List, bad map[string]int) {
 	first, c, l = newFake(t)
 	second, _, _ = newFake(t)
 	second.list = strings.Repeat("2", 32)
@@ -76,7 +76,7 @@ func TestKeepOneListFails(t *testing.T) {
 		w.set(forever(1, 2)...)
 		run(3*time.Minute, w)
 		bad[testList] = 500
-		w.opt.Cloudflare.List = second.list
+		w.opt.List.ID = second.list
 		run(10*time.Minute, w)
 		wantOn(t, second, w, "8.8.8.1", "8.8.8.2")
 		w.set(forever(1, 3)...)
@@ -93,7 +93,7 @@ func TestKeepOneListFails(t *testing.T) {
 		w.set(forever(1, 2)...)
 		run(3*time.Minute, w)
 		bad[second.list] = 404
-		w.opt.Cloudflare.List = second.list
+		w.opt.List.ID = second.list
 		run(3*time.Minute, w)
 		wantOn(t, first, w)
 	})
@@ -106,7 +106,7 @@ func TestKeepBlind(t *testing.T) {
 	a, b := keeping(t, c, l, shared.link()), keeping(t, c, l, shared.link())
 	b.Node, b.Lists = "b", a.Lists
 	run(3*time.Minute, a, b)
-	a.opt.Cloudflare.Token = "other_" + strings.Repeat("a", 40)
+	a.opt.List.Token = "other_" + strings.Repeat("a", 40)
 	a.set(ban(1, "8.8.8.8", "", 0))
 	b.set(ban(1, "8.8.8.8", "", 0))
 	run(5*time.Minute, a, b)
@@ -121,7 +121,7 @@ func TestKeepBlind(t *testing.T) {
 	if a.keeper.leads.Load() {
 		t.Fatal("a does not rest")
 	}
-	a.opt.Cloudflare.Token = testToken
+	a.opt.List.Token = testToken
 	run(tick, a, b)
 	if !a.keeper.leads.Load() {
 		t.Fatal("a rests on")
@@ -161,7 +161,7 @@ func TestKeepPartial(t *testing.T) {
 		t.Fatalf("read %d times", f.reads)
 	}
 	o := w.options()
-	if w.keeper.lists[testList].again = true; !ahead(w.keeper.lists[testList].hold, w.now) || w.isDue(o, target{Cloudflare: o.Cloudflare, keep: true}) {
+	if w.keeper.lists[testList].again = true; !ahead(w.keeper.lists[testList].hold, w.now) || w.isDue(o, target{List: o.List, keep: true}) {
 		t.Fatal("read again before the time a failed look asks for")
 	}
 	if !w.keeper.leads.Load() {
@@ -240,12 +240,12 @@ func TestKeepAccountBack(t *testing.T) {
 	w := keeping(t, c, l, new(memShared).link())
 	w.set(ban(1, "8.8.8.8", "", 0), ban(2, "8.8.4.4", "", 0))
 	run(3*time.Minute, w)
-	w.opt.Cloudflare.Account = strings.Repeat("9", 32)
+	w.opt.List.Account = strings.Repeat("9", 32)
 	run(3*time.Minute, w)
 	if len(w.Lists.Lists()) > 0 {
 		t.Fatal("not forgotten")
 	}
-	w.opt.Cloudflare.Account = testAccount
+	w.opt.List.Account = testAccount
 	run(10*time.Minute, w)
 	wantChanges(t, f, w, "POST 2")
 	if got := w.Lists.Lists(); len(got) != 1 || got[0].List != testList {
@@ -298,7 +298,7 @@ func TestKeepTwoListsNamed(t *testing.T) {
 		a, b := keeping(t, c, l, shared.link()), keeping(t, c, l, shared.link())
 		b.Node, b.Lists = "b", a.Lists
 		a.opt.Mode, b.opt.Mode = modes[0], modes[1]
-		b.opt.Cloudflare.List = second.list
+		b.opt.List.ID = second.list
 		run(time.Hour, a, b)
 		if first.reads > 8 || second.reads > 6 || strings.Count(b.log.String(), "\n") > 2 {
 			t.Errorf("%v: read %d and %d times in an hour\n%s", modes, first.reads, second.reads, b.log)
@@ -317,7 +317,7 @@ func TestKeepTwoListsNamed(t *testing.T) {
 	with := &memShared{}
 	lead, off := keeping(t, c, l, with.link()), keeping(t, c, l, with.link())
 	off.Node, off.Lists = "b", lead.Lists
-	off.opt.Cloudflare.List = second.list
+	off.opt.List.ID = second.list
 	run(3*time.Minute, lead, off)
 	if off.mustLook(t, true); !off.Report(false).Differs {
 		t.Error("not said that the settings differ")
@@ -636,7 +636,7 @@ func TestKeepNotEmpty(t *testing.T) {
 	}
 	f.items = append(f.items, mine(1, "8.8.8.8"))
 	w := keeping(t, c, l, nil)
-	if err := w.Lists.Keep(state.EdgeList{Account: testAccount, List: testList}); err != nil {
+	if err := w.Lists.Keep(state.EdgeList{CDN: Cloudflare, Account: testAccount, List: testList}); err != nil {
 		t.Fatal(err)
 	}
 	w.opt.Mode = ModeOff
@@ -722,7 +722,7 @@ func TestKeepNoFalseAlarm(t *testing.T) {
 	run(3*time.Hour, w)
 	w.set(ban(1, "8.8.8.8", "", 0), ban(3, "9.9.9.9", "", 0))
 	run(2*tick, w)
-	w.opt.Cloudflare.List = second.list
+	w.opt.List.ID = second.list
 	run(10*time.Minute, w)
 	if len(w.told) > 0 {
 		t.Fatalf("told %q", w.titles())
@@ -810,10 +810,10 @@ func TestKeepNumbers(t *testing.T) {
 		first, second, c, l, _ := twoLists(t)
 		first.items = entries(1, t0.Add(time.Hour))
 		w := keeping(t, c, l, nil)
-		if err := w.Lists.Keep(state.EdgeList{Account: testAccount, List: testList}); err != nil {
+		if err := w.Lists.Keep(state.EdgeList{CDN: Cloudflare, Account: testAccount, List: testList}); err != nil {
 			t.Fatal(err)
 		}
-		w.opt.Cloudflare.List = second.list
+		w.opt.List.ID = second.list
 		run(tick, w)
 		if first.reads != 1 || second.reads != 0 {
 			t.Fatalf("read %d and %d", first.reads, second.reads)
@@ -821,7 +821,7 @@ func TestKeepNumbers(t *testing.T) {
 		// Then the one longest without.
 		run(2*time.Minute, w)
 		o := w.options()
-		targets := append(w.old(o), target{Cloudflare: o.Cloudflare, keep: true})
+		targets := append(w.old(o), target{List: o.List, keep: true})
 		k := &w.keeper
 		k.soon = time.Time{}
 		for _, kn := range k.lists {
@@ -829,7 +829,7 @@ func TestKeepNumbers(t *testing.T) {
 		}
 		for i, want := range []string{testList, second.list} {
 			k.lists[testList].tried, k.lists[second.list].tried = w.now.Add(time.Duration(i-1)*time.Minute), w.now.Add(time.Duration(-i)*time.Minute)
-			if got := w.next(o, targets); got == nil || got.List != want {
+			if got := w.next(o, targets); got == nil || got.ID != want {
 				t.Fatalf("%d: %+v, want %s", i, got, want)
 			}
 		}
@@ -881,13 +881,13 @@ func TestKeepRefusals(t *testing.T) {
 		w.set(ban(1, "8.8.8.8", "", 0), ban(2, "8.8.4.4", "", 0), ban(3, "9.9.9.9", "", 0))
 		w.keeper.later = time.Time{}
 		kn := w.keeper.lists[testList]
-		if _, on := w.allowed(o, target{Cloudflare: o.Cloudflare, keep: true}, kn); len(on) != 1 {
+		if _, on := w.allowed(o, target{List: o.List, keep: true}, kn); len(on) != 1 {
 			t.Fatalf("%v", on)
 		}
 		look := w.keeper.checks[testList]
 		look.Overdue = 1
 		w.keeper.checks[testList] = look
-		if _, on := w.allowed(o, target{Cloudflare: o.Cloudflare, keep: true}, kn); len(on) != 0 {
+		if _, on := w.allowed(o, target{List: o.List, keep: true}, kn); len(on) != 0 {
 			t.Fatalf("%v", on)
 		}
 	})
@@ -923,10 +923,10 @@ func TestKeepRefusals(t *testing.T) {
 		_, w := steady(t)
 		kn := w.keeper.lists[testList]
 		kn.removed = []string{kn.entries[0].ID}
-		if w.shown(kn, false); w.keeper.removals.Error != "" || len(kn.removed) != 1 {
+		if w.shown(Cloudflare, kn, false); w.keeper.removals.Error != "" || len(kn.removed) != 1 {
 			t.Fatalf("%+v", w.keeper.removals)
 		}
-		if w.shown(kn, true); w.keeper.removals.Error == "" || len(kn.removed) != 0 {
+		if w.shown(Cloudflare, kn, true); w.keeper.removals.Error == "" || len(kn.removed) != 0 {
 			t.Fatalf("%+v", w.keeper.removals)
 		}
 	})
@@ -1155,14 +1155,14 @@ func TestKeepRenamedMeanwhile(t *testing.T) {
 		return was(rw, r)
 	}
 	// Another list is named: nothing more goes to this one.
-	during = func() { w.opt.Cloudflare.List = second.list }
+	during = func() { w.opt.List.ID = second.list }
 	w.set(ban(1, "8.8.8.8", "", 0), ban(3, "9.9.9.9", "", 0))
 	first.changes()
-	until(t, 5*time.Minute, func() bool { return w.opt.Cloudflare.List == second.list }, w)
+	until(t, 5*time.Minute, func() bool { return w.opt.List.ID == second.list }, w)
 	wantChanges(t, first, w)
 	// And back, while it is about to be emptied.
-	during = func() { w.opt.Cloudflare.List = testList }
-	until(t, 5*time.Minute, func() bool { return w.opt.Cloudflare.List == testList }, w)
+	during = func() { w.opt.List.ID = testList }
+	until(t, 5*time.Minute, func() bool { return w.opt.List.ID == testList }, w)
 	wantChanges(t, first, w)
 	during = func() {}
 	run(5*time.Minute, w)
@@ -1239,5 +1239,126 @@ func TestKeepUnproven(t *testing.T) {
 	wantOn(t, f, w, "8.8.8.8", "9.9.9.9")
 	if len(w.told) != 0 {
 		t.Fatalf("%v", w.told)
+	}
+}
+
+// How long one CDN has put tempeh off says nothing about another.
+func TestPausePerAccount(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		cf, cc, cl := newFake(t)
+		shared := &memShared{}
+		a := keeping(t, cc, cl, shared.link())
+		run(3*time.Minute, a)
+		cf.answer = func(w http.ResponseWriter, _ *http.Request) bool {
+			w.Header().Set("Retry-After", "86400")
+			w.WriteHeader(429)
+			return true
+		}
+		run(20*time.Minute, a)
+		f, fc, fl := newFastly(t)
+		w := a
+		if restarted {
+			a.yield()
+			w = keeping(t, fc, fl, shared.link())
+			w.Lists, w.now, w.Node = a.Lists, a.now, "b"
+		} else {
+			w.Client, w.opt.List = fc, fl
+		}
+		run(3*time.Minute, w)
+		if got := f.changes(); len(got) != 1 {
+			t.Fatalf("restarted %v: %q\n%s", restarted, got, w.log)
+		}
+		// What is left behind is named as people know it, and counted.
+		if len(w.told) == 0 || !strings.Contains(w.told[len(w.told)-1].Title, "tempeh_blocks") || !strings.Contains(w.log.String(), "entries=2") {
+			t.Fatalf("restarted %v: told %+v\n%s", restarted, w.told, w.log)
+		}
+	}
+	// The same account's holds on after a restart.
+	cf, cc, cl := newFake(t)
+	shared := &memShared{}
+	a := keeping(t, cc, cl, shared.link())
+	run(3*time.Minute, a)
+	asked := 0
+	cf.answer = func(w http.ResponseWriter, _ *http.Request) bool {
+		asked++
+		w.Header().Set("Retry-After", "86400")
+		w.WriteHeader(429)
+		return true
+	}
+	run(20*time.Minute, a)
+	a.yield()
+	b := keeping(t, cc, cl, shared.link())
+	b.Lists, b.now, b.Node = a.Lists, a.now, "b"
+	was := asked
+	run(5*time.Minute, b)
+	if asked != was {
+		t.Fatalf("asked %d times more", asked-was)
+	}
+}
+
+// Every list that stays behind for want of a token is named, once.
+func TestLeftBehindAll(t *testing.T) {
+	_, c, l := newFake(t)
+	w := keeping(t, c, l, nil)
+	for _, id := range []string{"1", "2"} {
+		if err := w.Lists.Keep(state.EdgeList{CDN: Cloudflare, Account: testAccount, List: id + testList[1:]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.opt.Mode, w.opt.List.Token = ModeOff, ""
+	run(30*time.Minute, w)
+	if len(w.told) != 2 {
+		t.Fatalf("told %+v", w.told)
+	}
+}
+
+// A list whose first page cannot be read is not empty: what was on it is.
+func TestFirstPageUnread(t *testing.T) {
+	f, c, l := newFake(t)
+	w := keeping(t, c, l, nil)
+	run(3*time.Minute, w)
+	f.answer = func(rw http.ResponseWriter, r *http.Request) bool {
+		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/items") {
+			return false
+		}
+		rw.WriteHeader(503)
+		return true
+	}
+	run(30*time.Minute, w)
+	if r := w.Report(false); r.Look.Error == "" || r.Look.Entries != 2 {
+		t.Fatalf("%+v", r.Look)
+	}
+}
+
+// Nor for a dry run, whether this worker was put off itself or knows it from
+// the one that led.
+func TestPausePerAccountDry(t *testing.T) {
+	for _, shares := range []bool{false, true} {
+		cf, cc, cl := newFake(t)
+		shared := &memShared{}
+		a := keeping(t, cc, cl, shared.link())
+		if !shares {
+			a.opt.Mode = ModeDryRun
+		}
+		cf.answer = func(w http.ResponseWriter, _ *http.Request) bool {
+			w.Header().Set("Retry-After", "86400")
+			w.WriteHeader(429)
+			return true
+		}
+		ctx := context.Background()
+		if run(3*time.Minute, a); !shares {
+			_ = a.Look(ctx, true)
+		}
+		f, fc, fl := newFastly(t)
+		w := a
+		if shares {
+			a.yield()
+			w = keeping(t, fc, fl, shared.link())
+			w.Lists, w.now, w.Node = a.Lists, a.now, "b"
+		}
+		w.Client, w.opt.List, w.opt.Mode = fc, fl, ModeDryRun
+		if err := w.Look(ctx, true); err != nil || f.reads == 0 {
+			t.Fatalf("shared %v: %d pages read, %v\n%s", shares, f.reads, err, w.log)
+		}
 	}
 }

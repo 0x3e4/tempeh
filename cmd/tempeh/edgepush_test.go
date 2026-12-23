@@ -132,10 +132,10 @@ func TestLogEdgePush(t *testing.T) {
 	on.EdgePush.Mode = edgepush.ModeDryRun
 	on.EdgePush.Cloudflare.Token = "s3cret"
 	kept := *on
-	kept.EdgePush.Mode, kept.EdgePush.MaxEntries = edgepush.ModeOn, cloudflareFree+1
+	kept.EdgePush.Mode, kept.EdgePush.MaxEntries = edgepush.ModeOn, edgepush.CDNs[edgepush.Cloudflare].Room+1
 	kept.Cluster.Redis.URL = "redis://redis.example.com:6379"
 	told := kept
-	told.EdgePush.MaxEntries, told.State.BansFile = cloudflareFree, "bans.json"
+	told.EdgePush.MaxEntries, told.State.BansFile = edgepush.CDNs[edgepush.Cloudflare].Room, "bans.json"
 	told.Notify.AppriseURL, told.Notify.Events = "https://apprise.example.com", []string{notify.EdgePush}
 	silent := told
 	silent.Notify.Events = []string{"ban"}
@@ -163,11 +163,15 @@ func TestLogEdgePush(t *testing.T) {
 	const forged = "only bans a person made are handed on: anyone with an account at cloudflare"
 	person := behind("")
 	person.EdgePush.Sources = []string{state.FromPerson}
+	fastly := *on
+	fastly.EdgePush.Cloudflare = config.EdgePushCloudflare{}
+	fastly.EdgePush.Fastly, fastly.EdgePush.MaxEntries = config.EdgePushFastly{ACLID: "acl", Token: "s3cret"}, 1001
 	for i, c := range []struct {
 		was, now *config.Config
 		want     string
 	}{{nil, off, ""}, {off, off, ""}, {nil, on, "does not name cloudflare"}, {on, on, ""}, {off, on, "mode=dry_run"}, {on, off, "is off"},
-		{on, &kept, "nobody is told"}, {on, &kept, "kept in Redis alone"}, {on, &kept, "10,000 entries"}, {on, &silent, "nobody is told"},
+		{on, &kept, "nobody is told"}, {on, &kept, "kept in Redis alone"}, {on, &kept, "Cloudflare takes 10000 entries in all lists"}, {on, &silent, "nobody is told"},
+		{nil, &fastly, "provider=fastly list=acl"}, {nil, &fastly, "Fastly takes 1000 entries in an ACL"}, {nil, &fastly, "does not name fastly"},
 		{nil, behind(""), forged}, {nil, behind("require: false"), forged}, {nil, person, "mode=dry_run"}, {on, &told, "mode=on"}} {
 		out.Reset()
 		logEdgePush(log, c.was, c.now, c.now, c.now.Notify)
@@ -175,7 +179,7 @@ func TestLogEdgePush(t *testing.T) {
 			t.Errorf("%d: %q, want %q", i, s, c.want)
 		}
 	}
-	for _, not := range []string{"nobody is told", "Redis alone", "10,000"} { // the last one: nothing is wrong
+	for _, not := range []string{"nobody is told", "Redis alone", "10000"} { // the last one: nothing is wrong
 		if strings.Contains(out.String(), not) {
 			t.Errorf("%s: %q", not, out.String())
 		}
@@ -266,7 +270,7 @@ func TestEdgePushLine(t *testing.T) {
 // What does not go as it should is said beside the line, nothing else.
 func TestEdgePushNotes(t *testing.T) {
 	now := time.Now()
-	good := &edgepush.Check{ID: "0a", List: "tempeh_blocks", Entries: 2, Remove: 1, Checked: now, Node: "a"}
+	good := &edgepush.Check{CDN: "cloudflare", ID: "0a", List: "tempeh_blocks", Entries: 2, Remove: 1, Checked: now, Node: "a"}
 	if n := edgePushNotes(&edgepush.Report{Mode: "on", Look: good, Adds: &edgepush.Writes{Last: now}, Removals: &edgepush.Writes{}}); n != nil {
 		t.Errorf("all is well: %q", n)
 	}
@@ -283,7 +287,9 @@ func TestEdgePushNotes(t *testing.T) {
 		"4 on the list old are still":                                {EmptyFrom: now, Old: []edgepush.Check{{List: "old", Entries: 9, Overdue: 4, Oldest: now}}},
 		"nothing is taken off the list since":                        {Removals: &edgepush.Writes{Error: "no", Since: now, Next: now}},
 		"no ban is added to the list since":                          {Adds: &edgepush.Writes{Error: "no", Since: now, Next: now}},
-		"Cloudflare has not finished a change":                       {Open: &edgepush.Operation{Since: now}},
+		"Cloudflare has not finished a change":                       {Provider: "cloudflare", Open: &edgepush.Operation{Since: now}},
+		"the rule that uses the list at Fastly":                      {Look: &edgepush.Check{CDN: "fastly", List: "x", Overdue: 3, Oldest: now}},
+		"the rule that uses the list at the CDN":                     {Look: &edgepush.Check{CDN: "\x1b[2J", List: "x", Overdue: 3, Oldest: now}},
 		"a keeps the list with other settings":                       {Differs: true, Look: good},
 		"at bunny, cloudflare can send":                              {Unproven: []string{"bunny", "cloudflare"}},
 	} {
@@ -296,11 +302,11 @@ func TestEdgePushNotes(t *testing.T) {
 	if s := edgeLine(rep, false); !strings.Contains(s, "in a few minutes") {
 		t.Error(s)
 	}
-	if s := edgeLine(rep, true); !strings.Contains(s, "during a bypass too") || !strings.Contains(s, edgeRuleOff) {
+	if s := edgeLine(rep, true); !strings.Contains(s, "during a bypass too") || !strings.Contains(s, edgeRuleOff(good)) {
 		t.Error(s)
 	}
 	rep.Removals = &edgepush.Writes{Error: "throttled", Next: now}
-	if s := edgeLine(rep, false); !strings.Contains(s, "throttled") || !strings.Contains(s, edgeRuleOff) {
+	if s := edgeLine(rep, false); !strings.Contains(s, "throttled") || !strings.Contains(s, edgeRuleOff(good)) {
 		t.Error(s)
 	}
 	old := []edgepush.Check{{List: "old", Entries: 9}}

@@ -31,12 +31,13 @@ func (p *Pusher) tell(targets []target) {
 	begun := p.begun
 	p.mu.Unlock()
 	var over, stuck *Check
+	at := ""       // the CDN over is at
 	waits := false // for a look that says whether the last change was made
 	for _, t := range targets {
-		c, kn := k.checks[t.List], k.lists[t.List]
+		c, kn := k.checks[t.ID], k.lists[t.ID]
 		waits = waits || kn != nil && len(kn.removed) > 0 && now.Sub(kn.waits) < tellOverdue
 		if c.Overdue > 0 && now.Sub(latest(c.Oldest, k.removals.Last, begun)) >= tellOverdue {
-			over = &c
+			over, at = &c, t.CDN
 		}
 		if !c.Since.IsZero() && now.Sub(c.Since) >= tellStuck {
 			stuck = &c
@@ -51,7 +52,7 @@ func (p *Pusher) tell(targets []target) {
 		k.toldOver = now.UTC()
 		lines := []string{
 			fmt.Sprintf("Their bans are over, the first since %s, but tempeh cannot take them off the list %s.", clock(over.Oldest), over.List),
-			"To let them in now, switch off the rule that uses the list at Cloudflare.",
+			"To let them in now, switch off the rule that uses the list at " + NameOf(at) + ".",
 		}
 		p.note(p.once("over", over.Oldest), notify.Failure, count(over.Overdue, "visitor is", "visitors are")+" still refused at the CDN", append(lines, whyLine)...)
 	case stuck != nil || adds:
@@ -72,7 +73,7 @@ func (p *Pusher) tell(targets []target) {
 			return
 		}
 		for _, t := range targets {
-			if c := k.checks[t.List]; c.Overdue > 0 || !c.Since.IsZero() {
+			if c := k.checks[t.ID]; c.Overdue > 0 || !c.Since.IsZero() {
 				return
 			}
 		}

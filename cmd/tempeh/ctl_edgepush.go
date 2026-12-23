@@ -70,7 +70,10 @@ func nextTry(t time.Time) string {
 	return "; next try " + local(t)
 }
 
-const edgeRuleOff = "to let them in now, switch off the rule that uses the list at Cloudflare"
+// edgeRuleOff is what lets in at once who is on the list l.
+func edgeRuleOff(l *edgepush.Check) string {
+	return "to let them in now, switch off the rule that uses the list at " + edgepush.NameOf(l.CDN)
+}
 
 // edgePushNotes is what there is to know beside edgePushLine, a line each:
 // what does not go as it should, and lists that are to be emptied.
@@ -82,7 +85,7 @@ func edgePushNotes(rep *edgepush.Report) []string {
 			if l.Error != "" {
 				least = "at least " // it may not have been read to its end
 			}
-			out = append(out, fmt.Sprintf("%s%d on the list %s are still refused though their bans are over, the first since %s; %s", least, l.Overdue, clean(l.List), local(l.Oldest), edgeRuleOff))
+			out = append(out, fmt.Sprintf("%s%d on the list %s are still refused though their bans are over, the first since %s; %s", least, l.Overdue, clean(l.List), local(l.Oldest), edgeRuleOff(l)))
 		}
 	}
 	if rep.Look != nil {
@@ -122,7 +125,7 @@ func edgePushNotes(rep *edgepush.Report) []string {
 		}
 	}
 	if rep.Open != nil {
-		out = append(out, "Cloudflare has not finished a change of "+local(rep.Open.Since)+"; the next one waits for it")
+		out = append(out, edgepush.NameOf(rep.Provider)+" has not finished a change of "+local(rep.Open.Since)+"; the next one waits for it")
 	}
 	if len(rep.Unproven) > 0 {
 		out = append(out, "only bans a person made are for the list: "+unprovenCDNs(rep.Unproven)+"; it counts once a request came with the proof")
@@ -158,15 +161,15 @@ func edgeLine(rep *edgepush.Report, everyone bool) string {
 		on := fmt.Sprintf("the CDN refuses the %d on its list %s before they get here", l.Entries, clean(l.List))
 		switch {
 		case everyone:
-			on += ", during a bypass too; " + edgeRuleOff
+			on += ", during a bypass too; " + edgeRuleOff(&l)
 		case rep.Removals != nil && rep.Removals.Error != "":
-			on += ", and nothing is taken off it just now: " + clean(rep.Removals.Error) + nextTry(rep.Removals.Next) + "; " + edgeRuleOff
+			on += ", and nothing is taken off it just now: " + clean(rep.Removals.Error) + nextTry(rep.Removals.Next) + "; " + edgeRuleOff(&l)
 		case l.Blind:
-			on += ", and tempeh cannot read it just now: " + clean(l.Error) + nextTry(l.Next) + "; " + edgeRuleOff
+			on += ", and tempeh cannot read it just now: " + clean(l.Error) + nextTry(l.Next) + "; " + edgeRuleOff(&l)
 		case rep.Open != nil:
-			on += "; one whose ban was lifted is taken off once Cloudflare has finished a change of " + local(rep.Open.Since) + "; " + edgeRuleOff
+			on += "; one whose ban was lifted is taken off once " + edgepush.NameOf(l.CDN) + " has finished a change of " + local(rep.Open.Since) + "; " + edgeRuleOff(&l)
 		case rep.Mode != edgepush.ModeOn && (rep.EmptyFrom.IsZero() || rep.EmptyFrom.After(time.Now())):
-			on += ", and this worker takes nobody off it yet; " + edgeRuleOff
+			on += ", and this worker takes nobody off it yet; " + edgeRuleOff(&l)
 		default:
 			on += "; one whose ban was lifted is taken off in a few minutes"
 		}

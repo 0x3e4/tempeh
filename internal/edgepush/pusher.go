@@ -30,11 +30,11 @@ const (
 
 // Options are the settings in effect.
 type Options struct {
-	Mode       string
-	Cloudflare Cloudflare    // with ModeOff too, as far as it is set: what is left on a list is taken off with it
-	Resync     time.Duration // how often the list is read
-	Rules      Rules         // Protected, SignedIn, Unproven, Proven and Listed are Pusher's to fill
-	MaxAdds    int           // at most so many bans go to the list in an hour
+	Mode    string
+	List    List          // with ModeOff too, as far as it is set: what is left on a list is taken off with it
+	Resync  time.Duration // how often the list is read
+	Rules   Rules         // Protected, SignedIn, Unproven, Proven and Listed are Pusher's to fill
+	MaxAdds int           // at most so many bans go to the list in an hour
 	// NoAddress leaves an address of the list's out of what is wrong with
 	// it (privacy.addresses: pseudonymize): that is logged and kept.
 	NoAddress bool
@@ -45,14 +45,18 @@ func (o *Options) On() bool { return o.Mode != "" && o.Mode != ModeOff }
 
 // of names the list: a look at another one says nothing about this one.
 func (o *Options) of() string {
-	return "cloudflare " + o.Cloudflare.Account + " " + o.Cloudflare.List
+	return o.List.CDN + " " + o.List.Account + " " + o.List.ID
 }
+
+// account is whom the list belongs to. How a CDN puts tempeh off is about
+// that, and about all of its lists.
+func (o *Options) account() string { return o.List.CDN + " " + o.List.Account }
 
 // settings stands for what the options say, to tell whether two workers
 // have the same.
 func (o *Options) settings() string {
 	c := *o
-	c.Cloudflare.Token = "" // each may have its own
+	c.List.Token = "" // each may have its own
 	h := sha256.Sum256(fmt.Appendf(nil, "%+v", c))
 	return hex.EncodeToString(h[:6])
 }
@@ -63,6 +67,7 @@ type Check struct {
 	Checked time.Time `json:"checked,omitzero"`
 	Next    time.Time `json:"next,omitzero"`
 	Node    string    `json:"node,omitempty"`    // the worker that looked
+	CDN     string    `json:"cdn,omitempty"`     // whose list it is; in a Report
 	ID      string    `json:"id,omitempty"`      // the list's
 	List    string    `json:"list,omitempty"`    // its name
 	Entries int       `json:"entries"`           // of this tempeh's on it, as it was last read and changed since
@@ -87,7 +92,7 @@ type Known struct {
 	On   bool     `json:"on"` // Bans are on it, and all others are not
 	Bans []string `json:"bans"`
 	// Asked are those of them that are not on it as far as is known, while
-	// Cloudflare was asked to add them and has not said what came of it.
+	// the CDN was asked to add them and has not said what came of it.
 	Asked []string `json:"asked,omitempty"`
 }
 
@@ -139,7 +144,7 @@ type Writes struct {
 	Step  int       `json:"step,omitempty"`  // how far the waits have grown (steps)
 }
 
-// Operation is a change Cloudflare has taken and not carried out yet.
+// Operation is a change the CDN has taken and not carried out yet.
 type Operation struct {
 	ID      string    `json:"id"`
 	Account string    `json:"account"`
@@ -157,6 +162,7 @@ type record struct {
 	Removals Writes     `json:"removals,omitzero"`
 	Open     *Operation `json:"open,omitempty"`
 	Pause    time.Time  `json:"pause,omitzero"`     // the API is asked nothing before
+	For      string     `json:"for,omitempty"`      // Options.account the four above are about
 	Told     time.Time  `json:"told,omitzero"`      // when it was last told that the list is not kept
 	ToldOver time.Time  `json:"told_over,omitzero"` // and that entries are overdue
 	Asked    time.Time  `json:"asked,omitzero"`     // when a person last asked for a look
@@ -244,6 +250,7 @@ type Pusher struct {
 	own        Check     // the last look of its own
 	lookedWith string    // the settings and the token of Look's last look
 	pause      time.Time // a look of its own was put off until then
+	pauseFor   string    // by whom: Options.account
 	named      string    // the list missed is about, and since when it is
 	namedAt    time.Time
 	seen       []byte    // the one shared, as last loaded or saved
@@ -340,11 +347,13 @@ func (p *Pusher) replan(listed map[netip.Prefix]bool) {
 // target is a list to work on, and whether to keep it as planned or to
 // empty it.
 type target struct {
-	Cloudflare
+	List
 	keep bool
 }
 
-func (t target) list() state.EdgeList { return state.EdgeList{Account: t.Account, List: t.List} }
+func (t target) list() state.EdgeList {
+	return state.EdgeList{CDN: t.CDN, Account: t.Account, List: t.ID}
+}
 
 // old are the lists that may hold entries of tempeh's though edge_push is
 // not on for them (any more).
@@ -354,9 +363,9 @@ func (p *Pusher) old(o *Options) []target {
 	}
 	var out []target
 	for _, l := range p.Lists.Lists() {
-		t := target{Cloudflare: Cloudflare{Account: l.Account, List: l.List}}
-		if l.Account == o.Cloudflare.Account {
-			if t.Token = o.Cloudflare.Token; l.List == o.Cloudflare.List && o.Mode == ModeOn {
+		t := target{List: List{CDN: l.CDN, Account: l.Account, ID: l.List}}
+		if l.CDN == o.List.CDN && l.Account == o.List.Account {
+			if t.Token = o.List.Token; l.List == o.List.ID && o.Mode == ModeOn {
 				continue
 			}
 		}
@@ -373,7 +382,9 @@ func (p *Pusher) Report(all bool) Report {
 	if !o.On() && len(old) == 0 {
 		return rep
 	}
-	rep.Provider = "cloudflare"
+	if rep.Provider = o.List.CDN; !o.On() {
+		rep.Provider = old[0].CDN
+	}
 	p.mu.Lock()
 	rec := p.rec
 	rep.EmptyFrom = p.from
@@ -381,16 +392,16 @@ func (p *Pusher) Report(all bool) Report {
 	look := p.lastOf(o)
 	known := look.Known
 	for _, t := range old {
-		c := Check{ID: t.List}
+		c := Check{ID: t.ID}
 		for _, known := range append(slices.Clone(rec.Old), rec.Check) {
-			if known.ID == t.List {
+			if known.ID == t.ID {
 				c = known
 				break
 			}
 		}
-		c.Known = nil
+		c.Known, c.CDN = nil, t.CDN
 		if c.Of = ""; t.Token == "" && !rep.EmptyFrom.IsZero() && c.Error == "" {
-			c.Error = "edge_push.cloudflare has no token for its account"
+			c.Error = "edge_push." + t.CDN + " has no token for it"
 		}
 		rep.Old = append(rep.Old, c)
 	}
@@ -409,7 +420,7 @@ func (p *Pusher) Report(all bool) Report {
 		if look.Of = ""; o.NoAddress { // set since
 			look.Example = ""
 		}
-		look.Known = nil
+		look.Known, look.CDN = nil, o.List.CDN
 		rep.Look = &look
 	}
 	rep.Differs = p.differ(o, &rec)
@@ -442,7 +453,7 @@ func (p *Pusher) onList(o *Options, entries []Entry, known *Known) []Entry {
 }
 
 // knows sets what c says of the bans for the list, from what is on it, and
-// which of them Cloudflare was asked to add.
+// which of them the CDN was asked to add.
 func (p *Pusher) knows(o *Options, c *Check, entries []Listed, asked func(Entry) bool) {
 	plan, _ := p.planned(o)
 	there := make(map[netip.Prefix]bool, len(entries))
@@ -549,14 +560,14 @@ func (p *Pusher) Look(ctx context.Context, force bool) error {
 		return nil
 	}
 	was := p.lastOf(o)
-	if !force && (!p.due(o) || p.paused()) {
+	if !force && (!p.due(o) || p.paused(o)) {
 		return nil
 	}
 	// Asked for, a look that began since will do, this worker's or another's
 	// (not one from the future of a wrong clock), and so will one of a moment
 	// ago: the requests are the account's, and whoever asks in a loop would use
 	// them up for all of its tools.
-	enough, with := askAgain, o.settings()+" "+o.Cloudflare.Token
+	enough, with := askAgain, o.settings()+" "+o.List.Token
 	p.mu.Lock()
 	switch {
 	case p.lookedWith != with:
@@ -565,11 +576,11 @@ func (p *Pusher) Look(ctx context.Context, force bool) error {
 		enough = askAgainFailed // whoever sets it up tries again at once
 	}
 	p.mu.Unlock()
-	if age := p.now().Sub(was.Checked); force && (p.paused() || age >= 0 && (age < enough || was.Checked.After(start))) {
+	if age := p.now().Sub(was.Checked); force && (p.paused(o) || age >= 0 && (age < enough || was.Checked.After(start))) {
 		p.share(ctx, o, nil, true)
 		return nil
 	}
-	c, l, err := p.see(ctx, o, target{Cloudflare: o.Cloudflare, keep: true}, was, nil)
+	c, l, err := p.see(ctx, o, target{List: o.List, keep: true}, was, nil)
 	if ctx.Err() != nil {
 		return ctx.Err() // cut off, which says nothing about the list
 	}
@@ -595,7 +606,7 @@ func (p *Pusher) Look(ctx context.Context, force bool) error {
 	errors.As(err, &a)
 	if a != nil && a.Throttled() {
 		p.mu.Lock()
-		p.pause = c.Next
+		p.pause, p.pauseFor = c.Next, o.account()
 		p.mu.Unlock()
 	}
 	if a != nil && a.Refused() || o.Mode == ModeOn && c.Error != "" {
@@ -610,13 +621,14 @@ func (p *Pusher) Look(ctx context.Context, force bool) error {
 // askAgainFailed one that found the list of no use.
 const askAgain, askAgainFailed = time.Minute, 10 * time.Second
 
-// paused reports whether Cloudflare put this worker, or the one that leads,
+// paused reports whether the CDN put this worker, or the one that leads,
 // off: then nobody asks it anything, whoever wants to know.
-func (p *Pusher) paused() bool {
+func (p *Pusher) paused(o *Options) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
-	return ahead(p.pause, now) || ahead(p.rec.Pause, now)
+	of := o.account()
+	return p.pauseFor == of && ahead(p.pause, now) || (p.rec.For == of || p.rec.For == "") && ahead(p.rec.Pause, now)
 }
 
 // ahead reports whether t is still to come, and no further off than anything
@@ -648,11 +660,11 @@ func (p *Pusher) see(ctx context.Context, o *Options, t target, was Check, each 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	now := p.now().UTC()
-	c := Check{Of: o.of(), Checked: now, Node: p.Node, ID: t.List, List: was.List, Next: now.Add(o.Resync)}
-	l, err := p.Client.Read(ctx, t.Cloudflare, each)
+	c := Check{Of: o.of(), Checked: now, Node: p.Node, ID: t.ID, List: was.List, Next: now.Add(o.Resync)}
+	l, err := p.Client.Read(ctx, t.List, each)
 	c.Blind = l == nil
 	var refused *APIError
-	if there := !errors.As(err, &refused) || refused.Status != 404; there {
+	if there := !errors.As(err, &refused) || !refused.Gone; there {
 		if c.Blind {
 			c.Entries = was.Entries // for all that is known they are still there
 		}
@@ -673,18 +685,22 @@ func (p *Pusher) see(ctx context.Context, o *Options, t target, was Check, each 
 			}
 			return true
 		})
-		c.List, c.Entries = l.Name, len(l.Entries)
+		if c.Entries = len(l.Entries); l.Name != "" {
+			c.List = l.Name
+		} else if c.List == "" {
+			c.List = t.ID
+		}
 		switch {
 		case wrong != nil || !t.keep:
 		case l.Foreign > 0:
 			if !o.NoAddress {
 				c.Example = l.Example
 			}
-			wrong = errors.New("the list " + l.Name + " holds entries tempeh did not make: give tempeh a list of its own, empty and in no rule that lets clients in")
+			wrong = errors.New("the list " + c.List + " holds entries tempeh did not make: give tempeh a list of its own, empty and in no rule that lets clients in")
 		case others > 0:
-			wrong = fmt.Errorf("the list %s holds %d entries of another tempeh's, %d of them of bans that are over: give each tempeh a list of its own, or, if they are left over from this one, empty the list at Cloudflare", l.Name, others, over)
+			wrong = fmt.Errorf("the list %s holds %d entries of another tempeh's, %d of them of bans that are over: give each tempeh a list of its own, or, if they are left over from this one, empty the list at %s", c.List, others, over, NameOf(t.CDN))
 		case l.Unfit != "":
-			wrong = errors.New("the list " + l.Name + " " + l.Unfit)
+			wrong = errors.New("the list " + c.List + " " + l.Unfit)
 		}
 	}
 	if wrong != nil {

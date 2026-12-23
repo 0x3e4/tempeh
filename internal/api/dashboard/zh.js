@@ -2919,7 +2919,7 @@ self.tempehText = {
   "Bans for the CDN's list: {total}, held back: {held}.": "应列入 CDN 列表的封禁：{total}，暂缓：{held}。",
   "Bans on the CDN's list {list}: {n}; to add: {add}, to take off: {remove}, held back: {held}.": "CDN 列表 {list} 中的封禁：{n}；待添加：{add}，待移除：{remove}，暂缓：{held}。",
   "Still refused though the ban is over: {n} on the list {list}, the first since {when}.": "封禁已结束但仍被拒绝：列表 {list} 中 {n} 个，最早的始于 {when}。",
-  "To let them in now, switch off the rule that uses the list at Cloudflare.": "若要立即放行，请在 Cloudflare 停用使用该列表的规则。",
+  "To let them in now, switch off the rule that uses the list at {cdn}.": "若要立即放行，请在 {cdn} 停用使用该列表的规则。",
   "The list cannot be used: {error}": "该列表无法使用：{error}",
   "The list {list} may still hold bans ({n}), which stay there: {error}": "列表 {list} 中可能仍有封禁（{n}），且会留在那里：{error}",
   "The list {list} holds no bans any more.": "列表 {list} 中已没有封禁。",

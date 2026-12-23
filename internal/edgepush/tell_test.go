@@ -53,7 +53,7 @@ func TestTell(t *testing.T) {
 			if c.set != nil {
 				c.set(k, kn)
 			}
-			w.tell([]target{{Cloudflare: l, keep: true}})
+			w.tell([]target{{List: l, keep: true}})
 			got := ""
 			for _, ev := range w.told {
 				got += ev.Severity
@@ -61,7 +61,7 @@ func TestTell(t *testing.T) {
 			if got != c.want {
 				t.Fatalf("told %+v, want %q", w.told, c.want)
 			}
-			w.tell([]target{{Cloudflare: l, keep: true}})
+			w.tell([]target{{List: l, keep: true}})
 			if n := len(w.told); n > 1 {
 				t.Fatalf("told %d times", n)
 			}
@@ -97,7 +97,7 @@ func TestMissedWaits(t *testing.T) {
 func TestLeftNotDropped(t *testing.T) {
 	_, c, l := newFake(t)
 	w := keeping(t, c, l, nil)
-	if err := w.Lists.Keep(state.EdgeList{Account: strings.Repeat("9", 32), List: strings.Repeat("8", 32)}); err != nil {
+	if err := w.Lists.Keep(state.EdgeList{CDN: Cloudflare, Account: strings.Repeat("9", 32), List: strings.Repeat("8", 32)}); err != nil {
 		t.Fatal(err)
 	}
 	w.Lists.Pend() // nothing can be written down until the workers share it

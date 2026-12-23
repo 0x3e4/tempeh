@@ -6891,7 +6891,7 @@
           holds ? roomLines(b.host) : null,
           // refused before they get here, whatever tempeh lets pass
           attack || wait || b.host !== "*" ? null : edgeLists(state.edge).map((l) => el("span", { class: "alarm__sub" },
-            tr("The CDN goes on refusing whoever is on its list {list} ({n}).", { n: fmt(l.entries), list: clean(l.list || l.id) }) + " " + edgeRuleOff()))),
+            tr("The CDN goes on refusing whoever is on its list {list} ({n}).", { n: fmt(l.entries), list: clean(l.list || l.id) }) + " " + edgeRuleOff([l])))),
         allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), tr("Back to normal on {host}.", { host: hostName(b.host) })) },
           attack ? tr("stop challenging") : wait ? tr("close the waiting room") : tr("enforce again"))
           : el("code", {}, "tempeh ctl " + (attack ? "attack" : wait ? "wait" : "bypass") + " off " + clean(name)));
@@ -7887,7 +7887,8 @@
 
   // The lists that hold tempeh's bans just now, as far as is known.
   const edgeLists = (rep) => !rep ? [] : (rep.mode === "on" && rep.look ? [rep.look] : []).concat(rep.old || []).filter((l) => l.entries);
-  const edgeRuleOff = () => tr("To let them in now, switch off the rule that uses the list at Cloudflare.");
+  const edgeRuleOff = (lists) => tr("To let them in now, switch off the rule that uses the list at {cdn}.",
+    { cdn: [...new Set(lists.map((l) => Object.hasOwn(PROXY_NAMES, l.cdn) ? PROXY_NAMES[l.cdn] : clean(l.cdn)))].join(", ") });
 
   // edgeLines is how the list is: its numbers, then what does not go as it
   // should and what helps. kind is a mark's; the numbers have none. short is
@@ -7903,7 +7904,7 @@
         { ...n, list: clean(l.list), n: fmt(l.entries), add: fmt(l.add), remove: fmt(l.remove) }));
     }
     const overdue = (c) => c.overdue && line("bad", tr("Still refused though the ban is over: {n} on the list {list}, the first since {when}.",
-      { n: fmt(c.overdue), list: clean(c.list), when: stamp(c.oldest) }) + " " + edgeRuleOff());
+      { n: fmt(c.overdue), list: clean(c.list), when: stamp(c.oldest) }) + " " + edgeRuleOff([c]));
     if (l) {
       if (l.error) line("bad", tr("The list cannot be used: {error}", { error: clean(l.error) }));
       overdue(l);
@@ -7937,8 +7938,8 @@
     // Not on this list, or held back while nothing is to go from it, and no other list.
     if (at && !(rep.old || []).length && (at.on === false || (at.why && !rep.look.remove && !rep.look.error && !rep.open))) return "";
     const why = rep.removals && rep.removals.error || (lists.find((l) => l.blind) || {}).error;
-    if (why) return " " + tr("The CDN may go on refusing it: nothing is taken off its list just now ({error}).", { error: clean(why) }) + " " + edgeRuleOff();
-    if (rep.mode !== "on" && (!rep.empty_from || Date.parse(rep.empty_from) > Date.now())) return " " + tr("The CDN may go on refusing it until its list is emptied.") + " " + edgeRuleOff();
+    if (why) return " " + tr("The CDN may go on refusing it: nothing is taken off its list just now ({error}).", { error: clean(why) }) + " " + edgeRuleOff(lists);
+    if (rep.mode !== "on" && (!rep.empty_from || Date.parse(rep.empty_from) > Date.now())) return " " + tr("The CDN may go on refusing it until its list is emptied.") + " " + edgeRuleOff(lists);
     return " " + tr("The CDN may go on refusing it for a few minutes.");
   }
 

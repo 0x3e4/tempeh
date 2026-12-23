@@ -2919,7 +2919,7 @@ self.tempehText = {
   "Bans for the CDN's list: {total}, held back: {held}.": "Vetos para la lista del CDN: {total}, retenidos: {held}.",
   "Bans on the CDN's list {list}: {n}; to add: {add}, to take off: {remove}, held back: {held}.": "Vetos en la lista {list} del CDN: {n}; por añadir: {add}, por quitar: {remove}, retenidos: {held}.",
   "Still refused though the ban is over: {n} on the list {list}, the first since {when}.": "Aún rechazados aunque el veto terminó: {n} en la lista {list}, el primero desde {when}.",
-  "To let them in now, switch off the rule that uses the list at Cloudflare.": "Para dejarlos entrar ya, desactiva en Cloudflare la regla que usa la lista.",
+  "To let them in now, switch off the rule that uses the list at {cdn}.": "Para dejarlos entrar ya, desactiva en {cdn} la regla que usa la lista.",
   "The list cannot be used: {error}": "La lista no se puede usar: {error}",
   "The list {list} may still hold bans ({n}), which stay there: {error}": "La lista {list} quizá aún tenga vetos ({n}), que se quedan allí: {error}",
   "The list {list} holds no bans any more.": "La lista {list} ya no tiene vetos.",

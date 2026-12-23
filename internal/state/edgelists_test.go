@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-var listA, listB = EdgeList{strings.Repeat("a", 32), strings.Repeat("1", 32)}, EdgeList{strings.Repeat("a", 32), strings.Repeat("2", 32)}
+var listA, listB = EdgeList{"cloudflare", strings.Repeat("a", 32), strings.Repeat("1", 32)}, EdgeList{"cloudflare", strings.Repeat("a", 32), strings.Repeat("2", 32)}
 
 func TestEdgeLists(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "edge-push-lists.json")

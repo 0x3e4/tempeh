@@ -46,7 +46,7 @@ func TestEdgePushSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := c.EdgePushOptions()
-	if o.Mode != edgepush.ModeDryRun || o.Resync != 15*time.Minute || o.MaxAdds != 500 || o.Cloudflare != (edgepush.Cloudflare{Account: id, List: id, Token: token}) ||
+	if o.Mode != edgepush.ModeDryRun || o.Resync != 15*time.Minute || o.MaxAdds != 500 || o.List != (edgepush.List{CDN: edgepush.Cloudflare, Account: id, ID: id, Token: token}) ||
 		o.Rules.MinTTL != 30*time.Minute || o.Rules.MaxEntries != 5000 || !slices.Equal(o.Rules.Sources, state.BanSources) {
 		t.Fatalf("defaults: %+v", o)
 	}
@@ -72,7 +72,7 @@ func TestEdgePushSettings(t *testing.T) {
 	// Off, the token is still read if it can be: what is left at the CDN is
 	// taken off with it.
 	c, err = loadIn(t, dir, "edge_push: {mode: off, "+cf(id, id, good)+"}")
-	if err != nil || c.EdgePush.On() || c.EdgePushOptions().Cloudflare.Token != token {
+	if err != nil || c.EdgePush.On() || c.EdgePushOptions().List.Token != token {
 		t.Fatalf("off, with a token: %v", err)
 	}
 	for _, file := range []string{"/nowhere", write("bad", "s3cret")} {
@@ -109,7 +109,8 @@ func TestEdgePushSettings(t *testing.T) {
 		"resync must be":               "resync: 1m",
 		`edge_push.never: "office"`:    "never: [office]",
 		"field nope":                   "nope: 1",
-		"account_id":                   "mode: dry_run",
+		"edge_push.fastly (service_id": "mode: dry_run",
+		"account_id":                   "mode: dry_run, " + cf("me@example.com", id, good),
 		"list_id":                      "mode: dry_run, " + cf(id, "tempeh_blocks", good),
 		"token_file is missing":        "mode: dry_run, " + cf(id, id, ""),
 		"token_file: open":             "mode: dry_run, " + cf(id, id, filepath.ToSlash(filepath.Join(dir, "none"))),
@@ -121,6 +122,47 @@ func TestEdgePushSettings(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v; want %q", text, err, want)
 		} else if strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), token) {
+			t.Errorf("the token is in the error: %v", err)
+		}
+	}
+
+	// An ACL at Fastly: with room for a thousand entries.
+	service, acl, ftoken := "SU1Z0isxPaozGVKXdv0eY", "6tUXdegLTf5BCig0zGFrU3", strings.Repeat("aB3-_", 6)+"xy"
+	fgood := write("fastly", ftoken+"\n")
+	fs := func(service, acl, file string) string {
+		return "fastly: {service_id: '" + service + "', acl_id: '" + acl + "', token_file: '" + file + "'}"
+	}
+	c, err = loadIn(t, dir, "edge_push: {mode: dry_run, "+fs(service, acl, fgood)+"}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := c.EdgePushOptions(); o.List != (edgepush.List{CDN: edgepush.Fastly, Account: service, ID: acl, Token: ftoken}) || o.Rules.MaxEntries != 1000 || c.EdgePush.CDN() != "fastly" {
+		t.Fatalf("%+v", o)
+	}
+	if c, err = loadIn(t, dir, "edge_push: {mode: dry_run, max_entries: 3000, "+fs(service, acl, fgood)+"}"); err != nil || c.EdgePush.MaxEntries != 3000 {
+		t.Fatalf("more than the CDN has room for as a rule is up to the user: %v", err)
+	}
+	if c, err = loadIn(t, dir, "edge_push: {mode: off, "+fs(service, acl, fgood)+"}"); err != nil || c.EdgePushOptions().List.Token != ftoken {
+		t.Fatalf("off, with a token: %v", err)
+	}
+	if c, err = loadIn(t, dir, "edge_push: {mode: off, "+fs(service, acl, "/nowhere")+"}"); err != nil || c.EdgePushOptions().List.Token != "" {
+		t.Fatalf("off, with a token that is none: %v", err)
+	}
+	for want, text := range map[string]string{
+		"at two CDNs":           "mode: dry_run, " + cf(id, id, good) + ", " + fs(service, acl, fgood),
+		"cloudflare and fastly": "mode: off, " + cf(id, id, good) + ", " + fs(service, acl, fgood),
+		"service_id":            "mode: dry_run, " + fs("www.example.com", acl, fgood),
+		"acl_id":                "mode: dry_run, " + fs(service, "tempeh_blocks", fgood),
+		"token_file is missing": "mode: dry_run, " + fs(service, acl, ""),
+		"fastly.token_file: op": "mode: dry_run, " + fs(service, acl, "/nowhere"),
+		"fastly.token_file: no": "mode: dry_run, " + fs(service, acl, write("short", "s3cret")),
+		"max_entries must be":   "mode: dry_run, max_entries: 0, " + fs(service, acl, fgood),
+		"max_entries must be f": "mode: dry_run, max_entries: -1, " + fs(service, acl, fgood),
+	} {
+		_, err := loadIn(t, dir, "edge_push: {"+text+"}")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want %q", text, err, want)
+		} else if strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), ftoken) {
 			t.Errorf("the token is in the error: %v", err)
 		}
 	}

@@ -1,7 +1,7 @@
 // Package edgepush hands tempeh's bans on to a CDN, so it refuses the banned
 // clients at its edge, before they reach tempeh's line (edge_push). Plan
-// says which bans that takes in and which are held back, and why; Cloudflare
-// reads the list at the CDN; Pusher keeps an eye on both.
+// says which bans that takes in and which are held back, and why; Client
+// reads and changes the list at the CDN; Pusher keeps an eye on both.
 //
 // What reaches the CDN refuses people tempeh never sees, so tempeh cannot
 // let them back in by itself: everything here errs on the side of leaving

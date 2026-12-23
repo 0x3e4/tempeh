@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/netip"
 	"os"
 	"slices"
@@ -21,16 +22,21 @@ import (
 type EdgePush struct {
 	// Mode: off, dry_run: the CDN's list is read, and what it would hold is
 	// shown, or on: the list is kept so.
-	Mode       string             `yaml:"mode"`
+	Mode string `yaml:"mode"`
+	// The CDN whose list it is: one of these. A list at another one could
+	// not be kept as well while the first puts tempeh off.
 	Cloudflare EdgePushCloudflare `yaml:"cloudflare"`
+	Fastly     EdgePushFastly     `yaml:"fastly"`
 	// Sources: whose bans are handed on (state.BanSources).
 	Sources []string `yaml:"sources"`
 	// MinTTL: a ban made for less is not worth the CDN's while, and is
 	// gone before it is there everywhere.
-	MinTTL     time.Duration `yaml:"min_ttl"`
-	MaxEntries int           `yaml:"max_entries"`
-	// MaxAdds is how many bans go to the list in an hour: Cloudflare
-	// throttles an account that changes its lists a lot.
+	MinTTL time.Duration `yaml:"min_ttl"`
+	// MaxEntries: unless it is set, what the CDN has room for
+	// (edgepush.CDNs).
+	MaxEntries int `yaml:"max_entries"`
+	// MaxAdds is how many bans go to the list in an hour: a CDN throttles
+	// an account that changes its lists a lot.
 	MaxAdds int `yaml:"max_adds_per_hour"`
 	// Never are addresses and ranges no ban of which is handed on, beside
 	// Protected and the CDNs' own.
@@ -51,12 +57,47 @@ type EdgePushCloudflare struct {
 	Token     string `yaml:"-"` // from token_file; with mode: off "" if it cannot be read
 }
 
+// EdgePushFastly is the ACL of a CDN service at Fastly.
+type EdgePushFastly struct {
+	ServiceID string `yaml:"service_id"`
+	// ACLID is an ACL in the active version of the service, for tempeh alone.
+	ACLID string `yaml:"acl_id"`
+	// TokenFile holds an API token for the service.
+	TokenFile string `yaml:"token_file"`
+	Token     string `yaml:"-"` // as Cloudflare's
+}
+
+// byCDN stands for a max_entries that is not set.
+const byCDN = math.MinInt
+
 func defaultEdgePush() EdgePush {
-	return EdgePush{Mode: edgepush.ModeOff, Sources: slices.Clone(state.BanSources), MinTTL: 30 * time.Minute, MaxEntries: 5000, MaxAdds: 500, Resync: 15 * time.Minute}
+	return EdgePush{Mode: edgepush.ModeOff, Sources: slices.Clone(state.BanSources), MinTTL: 30 * time.Minute, MaxEntries: byCDN, MaxAdds: 500, Resync: 15 * time.Minute}
 }
 
 // On reports whether edge_push looks at bans and the CDN's list.
 func (e *EdgePush) On() bool { return e.Mode != "" && e.Mode != edgepush.ModeOff }
+
+// CDN is whose list it is, as trusted_proxies names it; "" if none is set.
+func (e *EdgePush) CDN() string {
+	switch {
+	case e.Cloudflare != EdgePushCloudflare{}:
+		return edgepush.Cloudflare
+	case e.Fastly != EdgePushFastly{}:
+		return edgepush.Fastly
+	}
+	return ""
+}
+
+// List is the list, with what is set of it.
+func (e *EdgePush) List() edgepush.List {
+	switch c, f := &e.Cloudflare, &e.Fastly; e.CDN() {
+	case edgepush.Cloudflare:
+		return edgepush.List{CDN: edgepush.Cloudflare, Account: c.AccountID, ID: c.ListID, Token: c.Token}
+	case edgepush.Fastly:
+		return edgepush.List{CDN: edgepush.Fastly, Account: f.ServiceID, ID: f.ACLID, Token: f.Token}
+	}
+	return edgepush.List{}
+}
 
 // maxEdgeAdds is the most max_adds_per_hour may be. maxKeptResync is how
 // often a list that is kept is read at the least: someone else may change it.
@@ -83,6 +124,15 @@ func (e *EdgePush) check() error {
 	if e.MinTTL < time.Minute || e.MinTTL > 30*24*time.Hour {
 		return errors.New("edge_push.min_ttl must be from 1m to 720h")
 	}
+	cdn := e.CDN()
+	if cdn == edgepush.Cloudflare && e.Fastly != (EdgePushFastly{}) {
+		return errors.New("edge_push names a list at two CDNs, cloudflare and fastly: it keeps one. To change to another, leave the first with mode: off until tempeh ctl status no longer names its list")
+	}
+	if e.MaxEntries == byCDN {
+		if e.MaxEntries = edgepush.CDNs[cdn].Entries; cdn == "" {
+			e.MaxEntries = edgepush.CDNs[edgepush.Cloudflare].Entries // nothing is counted against it
+		}
+	}
 	if e.MaxEntries < 1 || e.MaxEntries > state.MaxBans {
 		return fmt.Errorf("edge_push.max_entries must be from 1 to %d", state.MaxBans)
 	}
@@ -98,34 +148,58 @@ func (e *EdgePush) check() error {
 	if e.never, err = parsePrefixes("edge_push.never", e.Never); err != nil {
 		return err
 	}
-	c := &e.Cloudflare
+	c, f := &e.Cloudflare, &e.Fastly
+	readC := func() error {
+		return readEdgeToken("edge_push.cloudflare.token_file", c.TokenFile, edgepush.CheckCloudflareToken, &c.Token)
+	}
+	readF := func() error {
+		return readEdgeToken("edge_push.fastly.token_file", f.TokenFile, edgepush.CheckFastlyToken, &f.Token)
+	}
 	if !e.On() {
 		if edgepush.CloudflareID(c.AccountID) && c.TokenFile != "" {
-			_ = c.readToken()
+			_ = readC()
+		}
+		if edgepush.FastlyID(f.ServiceID) && f.TokenFile != "" {
+			_ = readF()
 		}
 		return nil
 	}
-	switch {
-	case !edgepush.CloudflareID(c.AccountID):
-		return fmt.Errorf("edge_push.cloudflare.account_id: %q is not an account's id: 32 characters, 0-9 and a-f", c.AccountID)
-	case !edgepush.CloudflareID(c.ListID):
-		return fmt.Errorf("edge_push.cloudflare.list_id: %q is not a list's id: 32 characters, 0-9 and a-f (not its name)", c.ListID)
-	case c.TokenFile == "":
-		return errors.New("edge_push.cloudflare.token_file is missing: a file with the API token alone")
+	switch cdn {
+	case edgepush.Cloudflare:
+		switch {
+		case !edgepush.CloudflareID(c.AccountID):
+			return fmt.Errorf("edge_push.cloudflare.account_id: %q is not an account's id: 32 characters, 0-9 and a-f", c.AccountID)
+		case !edgepush.CloudflareID(c.ListID):
+			return fmt.Errorf("edge_push.cloudflare.list_id: %q is not a list's id: 32 characters, 0-9 and a-f (not its name)", c.ListID)
+		case c.TokenFile == "":
+			return errors.New("edge_push.cloudflare.token_file is missing: a file with the API token alone")
+		}
+		return readC()
+	case edgepush.Fastly:
+		switch {
+		case !edgepush.FastlyID(f.ServiceID):
+			return fmt.Errorf("edge_push.fastly.service_id: %q is not a service's id: about 22 letters and digits (not its name)", f.ServiceID)
+		case !edgepush.FastlyID(f.ACLID):
+			return fmt.Errorf("edge_push.fastly.acl_id: %q is not an ACL's id: about 22 letters and digits (not its name)", f.ACLID)
+		case f.TokenFile == "":
+			return errors.New("edge_push.fastly.token_file is missing: a file with the API token alone")
+		}
+		return readF()
 	}
-	return c.readToken()
+	return errors.New("edge_push needs a list at a CDN: edge_push.cloudflare (account_id, list_id, token_file) or edge_push.fastly (service_id, acl_id, token_file)")
 }
 
-func (c *EdgePushCloudflare) readToken() error {
-	data, err := os.ReadFile(c.TokenFile)
+// readEdgeToken reads the token in file, the setting key, into token.
+func readEdgeToken(key, file string, check func(string) error, token *string) error {
+	data, err := os.ReadFile(file)
 	if err != nil {
-		return fmt.Errorf("edge_push.cloudflare.token_file: %w", err)
+		return fmt.Errorf("%s: %w", key, err)
 	}
-	token := strings.TrimSpace(string(data))
-	if err := edgepush.CheckCloudflareToken(token); err != nil {
-		return fmt.Errorf("edge_push.cloudflare.token_file: %w", err)
+	s := strings.TrimSpace(string(data))
+	if err := check(s); err != nil {
+		return fmt.Errorf("%s: %w", key, err)
 	}
-	c.Token = token
+	*token = s
 	return nil
 }
 
@@ -136,8 +210,8 @@ func (c *EdgePushCloudflare) readToken() error {
 func (c *Config) EdgePushOptions() *edgepush.Options {
 	e := &c.EdgePush
 	o := &edgepush.Options{Mode: e.Mode, Resync: e.Resync, MaxAdds: e.MaxAdds,
-		Cloudflare: edgepush.Cloudflare{Account: e.Cloudflare.AccountID, List: e.Cloudflare.ListID, Token: e.Cloudflare.Token},
-		Rules:      edgepush.Rules{Sources: e.Sources, MinTTL: e.MinTTL, MaxEntries: e.MaxEntries}}
+		List:  e.List(),
+		Rules: edgepush.Rules{Sources: e.Sources, MinTTL: e.MinTTL, MaxEntries: e.MaxEntries}}
 	if !e.On() {
 		return o
 	}

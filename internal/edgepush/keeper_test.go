@@ -19,7 +19,7 @@ import (
 )
 
 // keeping is a worker with mode: on.
-func keeping(t *testing.T, c *Client, l Cloudflare, shared Shared) *worker {
+func keeping(t *testing.T, c *Client, l List, shared Shared) *worker {
 	w := newWorker(t, c, l, shared)
 	w.opt.Mode = ModeOn
 	w.begin()
@@ -51,7 +51,7 @@ func wantOn(t *testing.T, f *fakeCloudflare, w *worker, want ...string) {
 	}
 }
 
-func wantChanges(t *testing.T, f *fakeCloudflare, w *worker, want ...string) {
+func wantChanges(t *testing.T, f interface{ changes() []string }, w *worker, want ...string) {
 	t.Helper()
 	if got := f.changes(); !slices.Equal(got, want) {
 		t.Fatalf("asked for %q, want %q\n%s", got, want, w.log)
@@ -492,7 +492,7 @@ func TestKeepOff(t *testing.T) {
 	}
 	// And after a restart, with nobody else.
 	f.items = []cfItem{mine(1, "8.8.8.8"), {ID: "x", IP: "9.9.9.9", Comment: "our office"}}
-	if err := a.Lists.Keep(state.EdgeList{Account: testAccount, List: testList}); err != nil {
+	if err := a.Lists.Keep(state.EdgeList{CDN: Cloudflare, Account: testAccount, List: testList}); err != nil {
 		t.Fatal(err)
 	}
 	late := newWorker(t, c, l, shared.link())
@@ -536,7 +536,7 @@ func TestKeepOtherList(t *testing.T) {
 	}
 	w := keeping(t, c, l, new(memShared).link())
 	run(3*time.Minute, w)
-	w.opt.Cloudflare.List = second.list
+	w.opt.List.ID = second.list
 	run(5*time.Minute, w)
 	wantOn(t, f, w)
 	wantOn(t, second, w, "8.8.4.4", "8.8.8.8")
@@ -548,7 +548,7 @@ func TestKeepOtherList(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 	// Back, with the second one gone from the account.
-	w.opt.Cloudflare.List = testList
+	w.opt.List.ID = testList
 	f.answer = nil
 	run(10*time.Minute, w)
 	wantOn(t, f, w, "8.8.4.4", "8.8.8.8")
@@ -561,7 +561,7 @@ func TestKeepOtherList(t *testing.T) {
 // not keep the one in use from being kept.
 func TestKeepLeft(t *testing.T) {
 	f, c, l := newFake(t)
-	old := state.EdgeList{Account: strings.Repeat("9", 32), List: strings.Repeat("8", 32)}
+	old := state.EdgeList{CDN: Cloudflare, Account: strings.Repeat("9", 32), List: strings.Repeat("8", 32)}
 	w := keeping(t, c, l, new(memShared).link())
 	if err := w.Lists.Keep(old); err != nil {
 		t.Fatal(err)
@@ -580,7 +580,7 @@ func TestKeepLeft(t *testing.T) {
 		t.Fatalf("%+v %+v", w.told, r.Old)
 	}
 	// It is back.
-	w.opt.Cloudflare = l
+	w.opt.List = l
 	run(freeFor+3*time.Minute, w)
 	wantOn(t, f, w)
 }
@@ -654,9 +654,9 @@ func TestKeepForbidden(t *testing.T) {
 	shared := &memShared{}
 	a, b := keeping(t, c, l, shared.link()), keeping(t, c, l, shared.link())
 	b.Node, b.Lists = "b", a.Lists
-	a.opt.Cloudflare.Token = "read_" + strings.Repeat("a", 40)
+	a.opt.List.Token = "read_" + strings.Repeat("a", 40)
 	f.answer = func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Header.Get("Authorization") != "Bearer "+a.opt.Cloudflare.Token {
+		if r.Header.Get("Authorization") != "Bearer "+a.opt.List.Token {
 			return false
 		}
 		if r.Method == "GET" {

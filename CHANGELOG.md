@@ -9,13 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- [Blocking at the CDN](docs/blocking-at-the-cdn.md), second half: with `edge_push.mode: on` tempeh keeps a list at Cloudflare as its bans are, and a rule there refuses the banned addresses before they reach your server. One worker writes, reads the list before every change and counts a change only once the list shows it. Entries whose ban is over come off first; while they cannot, nothing is added. With `mode: off` tempeh takes its entries off again. Read [When Cloudflare throttles](docs/blocking-at-the-cdn.md#when-cloudflare-throttles) before you turn it on.
+- [Blocking at the CDN](docs/blocking-at-the-cdn.md), second half: with `edge_push.mode: on` tempeh keeps a list at Cloudflare as its bans are, and a rule there refuses the banned addresses before they reach your server. One worker writes, reads the list before every change and counts a change only once the list shows it. Entries whose ban is over come off first; while they cannot, nothing is added. With `mode: off` tempeh takes its entries off again. Read [When the CDN throttles](docs/blocking-at-the-cdn.md#when-the-cdn-throttles) before you turn it on.
+- Bans at [Fastly](docs/blocking-at-the-cdn.md#setting-it-up-at-fastly): `edge_push.fastly` keeps an ACL of a CDN service as the bans are, and a VCL snippet refuses them. tempeh keeps one list, at one CDN; `max_entries` is 1000 there unless you set it, as many as an ACL has room for.
 - Without [`proxy_proof`](docs/behind-a-cdn.md#prove-it-is-your-account) and `require: true` for every CDN in `trusted_proxies`, only bans a person made are for the list, as anyone with an account at the CDN could get someone else banned there. The others are held back as [`unproven`](docs/blocking-at-the-cdn.md#bans-without-a-proof), also those made before the proof was first seen. tempeh says so at the start and in `tempeh ctl edge-push`.
 - Alerts of the kind `edge_push`: people whose ban is over are still refused at the CDN, new bans do not reach it, nobody keeps it, and when it is kept again. On by default; add it if you list `notify.events` yourself.
 - Metrics `tempeh_edge_push_listed`, `_waiting`, `_overdue`, `_overdue_seconds` and `_writes_total`.
 - The dashboard shows the [bans at the CDN](docs/blocking-at-the-cdn.md#on-the-dashboard): on the *Bans* page whether each is on the list, waits or is held back and why, with what does not go as it should above them, and a row under *System → Status*. `on_list` in `GET /v1/edge-push` and *ON IT* in `tempeh ctl edge-push` say the same.
 - `tempeh ctl unban`, `tempeh ctl bypass all` and the dashboard say so when the CDN goes on refusing people for a while.
-- `./setup.sh` asks behind Cloudflare whether banned addresses shall be refused there, and writes `edge_push` as a dry run.
+- `./setup.sh` asks behind Cloudflare and Fastly whether banned addresses shall be refused there, and writes `edge_push` as a dry run.
 
 ### Changed
 

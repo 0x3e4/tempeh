@@ -98,7 +98,7 @@ type worker struct {
 	keys []string
 }
 
-func newWorker(t *testing.T, c *Client, l Cloudflare, shared Shared) *worker {
+func newWorker(t *testing.T, c *Client, l List, shared Shared) *worker {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "edge-push-lists.json")
 	if err := os.WriteFile(file, []byte(`{"id `+testID+`":{"at":"2026-12-22T10:00:00Z"}}`), 0o600); err != nil {
@@ -109,7 +109,7 @@ func newWorker(t *testing.T, c *Client, l Cloudflare, shared Shared) *worker {
 		t.Fatal(err)
 	}
 	w := &worker{bans: &fakeBans{list: []state.Ban{ban(1, "8.8.8.8", "", time.Hour), ban(2, "8.8.4.4", "", time.Hour)}}, log: &bytes.Buffer{}, now: t0,
-		opt: Options{Mode: ModeDryRun, Cloudflare: l, Resync: 15 * time.Minute, Rules: rules(), MaxAdds: 5000}}
+		opt: Options{Mode: ModeDryRun, List: l, Resync: 15 * time.Minute, Rules: rules(), MaxAdds: 5000}}
 	w.Pusher = &Pusher{Options: func() *Options { o := w.opt; return &o }, Protected: func() []netip.Prefix { return w.cdn },
 		SignedIn: func() []netip.Prefix { return w.from }, Bans: w.bans, Lists: lists, Shared: shared, Client: c, Node: "a",
 		Log: slog.New(slog.NewTextHandler(w.log, nil)), Now: func() time.Time { return w.now },
@@ -204,12 +204,12 @@ func TestPusherLook(t *testing.T) {
 		t.Fatal("a clock set back a month stops the looks for a month")
 	}
 	// A new token is tried when a look is due, or asked for.
-	w.opt.Cloudflare.Token = strings.Replace(testToken, "a", "b", 1)
+	w.opt.List.Token = strings.Replace(testToken, "a", "b", 1)
 	if look := w.mustLook(t, true); !strings.Contains(look.Error, "Account Filter Lists: Read") || !look.Next.Equal(w.now.Add(5*time.Minute)) || !look.Since.Equal(w.now) {
 		t.Fatalf("%+v", look)
 	}
 	// What was seen of another list says nothing.
-	w.opt.Cloudflare.List = strings.Repeat("1", 32)
+	w.opt.List.ID = strings.Repeat("1", 32)
 	if r := w.Report(false); r.Look != nil {
 		t.Fatalf("another list's: %+v", r.Look)
 	}
@@ -282,12 +282,12 @@ func TestPusherErrors(t *testing.T) {
 	}
 	// Another list that is wrong in the same way is another matter.
 	f.answer = nil
-	w.opt.Cloudflare.List = strings.Repeat("1", 32)
+	w.opt.List.ID = strings.Repeat("1", 32)
 	step(4, "no such list")
 	step(4, "no such list")
-	w.opt.Cloudflare.List = strings.Repeat("2", 32)
+	w.opt.List.ID = strings.Repeat("2", 32)
 	step(5, "no such list")
-	w.opt.Cloudflare.List = testList
+	w.opt.List.ID = testList
 	// The network's errors name a port of this side's, another each time.
 	f.answer = func(w http.ResponseWriter, _ *http.Request) bool {
 		conn, _, err := w.(http.Hijacker).Hijack()
@@ -420,7 +420,7 @@ func TestPusherSharedTokens(t *testing.T) {
 	_, c, l := newFake(t, mine(1, "8.8.8.8"))
 	shared := &memShared{}
 	a, b := newWorker(t, c, l, shared.link()), newWorker(t, c, l, shared.link())
-	b.opt.Cloudflare.Token = strings.Repeat("b", 40)
+	b.opt.List.Token = strings.Repeat("b", 40)
 	b.mustLook(t, false)
 	if look := b.Report(false).Look; !strings.Contains(look.Error, "may not read this list") {
 		t.Fatalf("%+v", look)

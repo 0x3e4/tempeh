@@ -125,7 +125,7 @@ func TestEdgePushOffNotEmpty(t *testing.T) {
 	comment := "x"
 	e.withEdgePush(&comment)
 	id := strings.Repeat("0a", 16)
-	if err := e.a.EdgePush.Lists.Keep(state.EdgeList{Account: id, List: id}); err != nil {
+	if err := e.a.EdgePush.Lists.Keep(state.EdgeList{CDN: edgepush.Cloudflare, Account: id, List: id}); err != nil {
 		t.Fatal(err)
 	}
 	on := e.a.Config
@@ -134,7 +134,7 @@ func TestEdgePushOffNotEmpty(t *testing.T) {
 	if e.call("GET", "/v1/status", "reader", nil, &st); st.EdgePush == nil || st.EdgePush.Mode != "off" || len(st.EdgePush.Old) != 1 {
 		t.Fatalf("%+v", st.EdgePush)
 	}
-	if err := e.a.EdgePush.Lists.Drop(state.EdgeList{Account: id, List: id}); err != nil {
+	if err := e.a.EdgePush.Lists.Drop(state.EdgeList{CDN: edgepush.Cloudflare, Account: id, List: id}); err != nil {
 		t.Fatal(err)
 	}
 	st = Status{}

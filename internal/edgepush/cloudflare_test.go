@@ -163,7 +163,7 @@ func (f *fakeCloudflare) operation(id string) (code int, body map[string]any) {
 	return 200, map[string]any{"success": true, "result": status}
 }
 
-func newFake(t *testing.T, items ...cfItem) (*fakeCloudflare, *Client, Cloudflare) {
+func newFake(t *testing.T, items ...cfItem) (*fakeCloudflare, *Client, List) {
 	f := &fakeCloudflare{kind: "ip", items: items, list: testList, ops: map[string]*fakeOp{}}
 	path := "/accounts/" + testAccount + "/rules/lists/"
 	reply := func(w http.ResponseWriter, code int, body map[string]any) {
@@ -206,7 +206,7 @@ func newFake(t *testing.T, items ...cfItem) (*fakeCloudflare, *Client, Cloudflar
 	t.Cleanup(f.Close)
 	c := NewClient(nil)
 	c.base, c.rest = f.URL, 0
-	return f, c, Cloudflare{Account: testAccount, List: testList, Token: testToken}
+	return f, c, List{CDN: Cloudflare, Account: testAccount, ID: testList, Token: testToken}
 }
 
 // mine is an entry of tempeh's.
@@ -308,7 +308,7 @@ func TestCloudflareWrite(t *testing.T) {
 	for _, s := range []string{"9.9.9.9/32", "9.9.8.0/24", "2620:fe::fe/128", "2620:fe::/48", "8.8.8.8/32"} {
 		entries = append(entries, Listed{Prefix: netip.MustParsePrefix(s), Mark: m})
 	}
-	op, err := c.Add(ctx, l, entries)
+	op, err := addOp(c)(ctx, l, entries)
 	if err != nil || !CloudflareID(op) {
 		t.Fatalf("%q, %v", op, err)
 	}
@@ -318,18 +318,18 @@ func TestCloudflareWrite(t *testing.T) {
 	if got, want := f.on(), []string{"2620:fe::/48", "2620:fe::fe", "8.8.4.0/24", "8.8.8.8", "9.9.8.0/24", "9.9.9.9"}; !slices.Equal(got, want) {
 		t.Fatalf("%q, want %q", got, want)
 	}
-	if op, err = c.Remove(ctx, l, []string{f.items[0].ID, f.items[1].ID}); err != nil || op == "" || len(f.items) != 4 {
-		t.Fatalf("%q, %v, %d left", op, err, len(f.items))
+	if gone, err := c.Remove(ctx, l, []string{f.items[0].ID, f.items[1].ID}); err != nil || gone.Op == "" || len(f.items) != 4 {
+		t.Fatalf("%+v, %v, %d left", gone, err, len(f.items))
 	}
 	// One that ends badly, one not over yet, and one long forgotten.
 	f.fails = "This list is at the maximum number of items"
-	op, _ = c.Add(ctx, l, entries)
+	op, _ = addOp(c)(ctx, l, entries)
 	var a *APIError
 	if done, err := c.Operation(ctx, l, op); !done || !errors.As(err, &a) || !a.Full() || a.Throttled() {
 		t.Fatal(done, err)
 	}
 	f.fails, f.slow = "", 2
-	op, _ = c.Add(ctx, l, entries)
+	op, _ = addOp(c)(ctx, l, entries)
 	for i, want := range []bool{false, true, true} {
 		if done, err := c.Operation(ctx, l, op); done != want || err != nil {
 			t.Fatal(i, done, err)
@@ -342,7 +342,7 @@ func TestCloudflareWrite(t *testing.T) {
 	// says nothing more.
 	for _, body := range []string{`{"success":true,"result":{}}`, `{"success":true,"result":null}`, `{"success":true,"result":{"operation_id":"../../zones"}}`} {
 		f.answer = func(w http.ResponseWriter, _ *http.Request) bool { io.WriteString(w, body); return true }
-		if op, err := c.Add(ctx, l, entries); op != "" || err != nil {
+		if op, err := addOp(c)(ctx, l, entries); op != "" || err != nil {
 			t.Fatalf("%s: %q, %v", body, op, err)
 		}
 	}
@@ -430,7 +430,7 @@ func TestCloudflareRefusals(t *testing.T) {
 				l.Token = c.token
 			}
 			if c.list != "" {
-				l.List = c.list
+				l.ID = c.list
 			}
 			_, err := client.Read(context.Background(), l, nil)
 			if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), l.Token) {
@@ -509,5 +509,16 @@ func TestCheckCloudflareToken(t *testing.T) {
 		} else if err != nil && s != "" && strings.Contains(err.Error(), s) {
 			t.Errorf("the token is in the error: %v", err)
 		}
+	}
+}
+
+// addOp is Add, with the id of what is under way after it.
+func addOp(c *Client) func(context.Context, List, []Listed) (string, error) {
+	return func(ctx context.Context, l List, entries []Listed) (string, error) {
+		got, err := c.Add(ctx, l, entries)
+		if got.Done {
+			return "done", err
+		}
+		return got.Op, err
 	}
 }

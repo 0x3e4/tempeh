@@ -16,6 +16,7 @@ import (
 // (30,000 requests and a million entries in 12 hours) but throttles them far
 // sooner, for minutes as a rule and now and then for days, the whole
 // account's at once. So the numbers here are careful guesses, not limits.
+// They keep far below the 1000 changes Fastly allows in an hour, too.
 const (
 	// settle is how long a worker that has just taken the lead only takes off
 	// what is over by its own mark: the bans may not all be there yet, as
@@ -44,7 +45,7 @@ const (
 	// whose answer was lost may come about late, and nobody would take off what
 	// it put there.
 	emptyFor = 10 * time.Minute
-	// openFor is how long a change that Cloudflare does not finish keeps the
+	// openFor is how long a change that the CDN does not finish keeps the
 	// next from being made.
 	openFor = time.Hour
 	// unledWrite is the time for a change made while the workers cannot agree
@@ -80,6 +81,7 @@ type keeper struct {
 	open     *Operation
 	openAt   time.Time // when it was last asked for
 	pause    time.Time
+	of       string // Options.account the four above are about
 	told     time.Time
 	toldOver time.Time
 	asked    time.Time // record.Asked as last heeded
@@ -142,11 +144,11 @@ func (p *Pusher) push(ctx context.Context, o *Options) {
 	k := &p.keeper
 	targets := p.old(o)
 	if o.Mode == ModeOn {
-		targets = append(targets, target{Cloudflare: o.Cloudflare, keep: true})
+		targets = append(targets, target{List: o.List, keep: true})
 	}
 	now := p.now()
 	k.sane(now.UTC())
-	if with := o.settings() + " " + o.Cloudflare.Token; with != k.with {
+	if with := o.settings() + " " + o.List.Token; with != k.with {
 		// Whoever sets it right waits for it.
 		k.with = with
 		k.anew(now)
@@ -166,9 +168,10 @@ func (p *Pusher) push(ctx context.Context, o *Options) {
 	if _, wanted := p.wanted(); ahead(k.again, now) && !wanted || !p.lead(ctx, o) {
 		return
 	}
+	k.about(o.account())
 	p.asked()
 	p.count(o, targets)
-	if k.open == nil || p.operation(ctx, targets[0].Cloudflare) {
+	if k.open == nil || p.operation(ctx, targets[0].List) {
 		if t := p.next(o, targets); t != nil {
 			p.pass(ctx, o, *t)
 			p.count(o, targets)
@@ -187,6 +190,14 @@ func (p *Pusher) push(ctx context.Context, o *Options) {
 	}
 }
 
+// about has nothing that one account, or one CDN, put off hold up another.
+func (k *keeper) about(account string) {
+	if k.of != "" && k.of != account {
+		k.adds, k.removals, k.open, k.pause = Writes{}, Writes{}, nil, time.Time{}
+	}
+	k.of = account
+}
+
 // anew has every list tried again whatever failed before.
 func (k *keeper) anew(now time.Time) {
 	if ahead(k.again, now) {
@@ -201,7 +212,7 @@ func (k *keeper) anew(now time.Time) {
 // at each showed nothing: zero if one did.
 func (k *keeper) blind(targets []target, now time.Time) (then time.Time) {
 	for _, t := range targets {
-		kn := k.lists[t.List]
+		kn := k.lists[t.ID]
 		if kn == nil || !kn.blind || !ahead(kn.hold, now) {
 			return time.Time{}
 		}
@@ -247,35 +258,39 @@ func (p *Pusher) mayEmpty(ctx context.Context, now time.Time) bool {
 // and those there is no token for.
 func (p *Pusher) reachable(o *Options, targets []target) []target {
 	k := &p.keeper
+	said := k.saidLeft
 	return slices.DeleteFunc(targets, func(t target) bool {
 		if t.keep || t.Token != "" {
 			return false
 		}
-		moved := o.Cloudflare.Account != "" && o.Cloudflare.Account != t.Account
+		moved := o.List.Account != "" && (o.List.CDN != t.CDN || o.List.Account != t.Account)
 		if moved && o.Mode == ModeOn && !k.leads.Load() {
 			return true // the one that leads says it
 		}
-		if !moved && k.saidLeft {
+		if !moved && said {
 			return true
 		}
-		name, n := t.List, 0
+		name, n := t.ID, 0
 		p.mu.Lock()
 		for _, c := range append(slices.Clone(p.rec.Old), p.rec.Check) {
-			if c.ID == t.List && c.List != "" {
+			if c.ID == t.ID && c.List != "" {
 				name, n = c.List, c.Entries
 			}
 		}
 		p.mu.Unlock()
-		how := "edge_push.cloudflare has no token for it: put the token back, or empty the list and switch off the rule that uses it at Cloudflare"
+		if c := k.checks[t.ID]; c.List != "" { // which the first pass after a change leaves out of the record
+			name, n = c.List, c.Entries
+		}
+		how := "edge_push." + t.CDN + " has no token for it: put the token back, or empty the list and switch off the rule that uses it at " + NameOf(t.CDN)
 		if moved {
-			how = "edge_push.cloudflare names another account now: empty the list and switch off the rule that uses it at Cloudflare"
+			how = "edge_push names another " + accountOf(o.List, t.List) + " now: empty the list and switch off the rule that uses it at " + NameOf(t.CDN)
 			if err := p.Lists.Drop(t.list()); err != nil {
 				return true // again at the next tick
 			}
 		}
 		k.saidLeft = k.saidLeft || !moved
 		p.Log.Warn("edge_push: entries of tempeh's stay on a list at the CDN, past the end of their bans", "list", name, "entries", n, "why", how)
-		p.note("left:"+t.List, notify.Warning, "Bans stay on the list "+name+" at the CDN",
+		p.note("left:"+t.ID, notify.Warning, "Bans stay on the list "+name+" at the CDN",
 			"tempeh does not take them off, so these people stay refused after their bans end.", how)
 		return true
 	})
@@ -323,7 +338,7 @@ func (p *Pusher) lead(ctx context.Context, o *Options) bool {
 	k.term++
 	k.since, k.free = now, time.Time{}
 	k.adds, k.removals, k.open, k.openAt = rec.Adds, rec.Removals, rec.Open, time.Time{}
-	k.told, k.toldOver, k.pause = rec.Told, rec.ToldOver, rec.Pause
+	k.told, k.toldOver, k.pause, k.of = rec.Told, rec.ToldOver, rec.Pause, rec.For
 	was := k.checks
 	k.checks = map[string]Check{}
 	for _, c := range append(slices.Clone(rec.Old), rec.Check) {
@@ -389,7 +404,7 @@ func (p *Pusher) wanted() (at time.Time, ok bool) {
 	return at, !at.IsZero() && !at.Equal(p.keeper.asked) && p.now().Sub(at).Abs() <= overdueAfter
 }
 
-// asked takes up that a person asked for a look. What Cloudflare put off
+// asked takes up that a person asked for a look. What the CDN put off
 // stays put off: asking again and again would make it worse.
 func (p *Pusher) asked() {
 	if at, ok := p.wanted(); ok {
@@ -404,7 +419,7 @@ func (p *Pusher) asked() {
 // to be emptied.
 func (p *Pusher) next(o *Options, targets []target) *target {
 	k, now := &p.keeper, p.now()
-	if ahead(k.pause, now) || p.paused() || ahead(k.soon, now) {
+	if ahead(k.pause, now) || p.paused(o) || ahead(k.soon, now) {
 		return nil
 	}
 	var out *target
@@ -417,7 +432,7 @@ func (p *Pusher) next(o *Options, targets []target) *target {
 }
 
 func (k *keeper) tried(t target) time.Time {
-	if kn := k.lists[t.List]; kn != nil {
+	if kn := k.lists[t.ID]; kn != nil {
 		return kn.tried
 	}
 	return time.Time{}
@@ -427,13 +442,13 @@ func (k *keeper) tried(t target) time.Time {
 // be changed that may be now.
 func (p *Pusher) isDue(o *Options, t target) bool {
 	k := &p.keeper
-	kn := k.lists[t.List]
+	kn := k.lists[t.ID]
 	switch {
 	case kn == nil:
 		return true
 	case ahead(kn.hold, p.now()):
 		return false
-	case kn.again || p.past(k.checks[t.List].Next, o):
+	case kn.again || p.past(k.checks[t.ID].Next, o):
 		return true
 	}
 	off, on := p.allowed(o, t, kn)
@@ -493,7 +508,7 @@ func (p *Pusher) allowed(o *Options, t target, kn *known) (off []Listed, on []En
 			return off, nil
 		}
 		return nil, nil
-	case !settled || !kn.good || k.removals.Error != "" || k.checks[t.List].Overdue > 0 ||
+	case !settled || !kn.good || k.removals.Error != "" || k.checks[t.ID].Overdue > 0 ||
 		ahead(k.adds.Next, now) || p.Bypassed != nil && p.Bypassed():
 		return off, nil
 	}
@@ -508,7 +523,7 @@ func (p *Pusher) affordable(o *Options, on []Entry) []Entry {
 		room -= w.added
 	}
 	n := 0
-	for ; n < min(len(on), room, cloudflareBatch); n++ {
+	for ; n < min(len(on), room, batch); n++ {
 		if on[n].rank > 0 && n >= room-o.MaxAdds/10 {
 			break
 		}
@@ -525,19 +540,19 @@ func (k *keeper) wrote(now time.Time) []pass {
 // pass reads the list t, and changes what may be changed.
 func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 	k, start := &p.keeper, p.now()
-	was := k.checks[t.List]
+	was := k.checks[t.ID]
 	c, l, err := p.see(ctx, o, t, was, p.renew(ctx, o))
 	if ctx.Err() != nil || errors.Is(err, errLost) {
 		return // cut off, which says nothing about the list
 	}
-	kn := k.lists[t.List]
+	kn := k.lists[t.ID]
 	if kn == nil {
 		kn = &known{}
-		k.lists[t.List] = kn
+		k.lists[t.ID] = kn
 	}
 	kn.tried = start
 	c.Overdue, c.Oldest = was.Overdue, was.Oldest
-	k.checks[t.List] = c
+	k.checks[t.ID] = c
 	if t.keep {
 		p.found(c)
 	}
@@ -548,7 +563,7 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		k.pause = c.Next
 		p.paced(start, 0)
 		return
-	case a != nil && a.Status == 404 && !t.keep:
+	case a != nil && a.Gone && !t.keep:
 		p.gone(t, "it is not there any more")
 		return
 	}
@@ -564,7 +579,7 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		return
 	}
 	kn.entries, kn.read, kn.again, kn.good, kn.whole = l.Entries, p.now(), false, c.Error == "" && err == nil, err == nil
-	p.shown(kn, err == nil)
+	p.shown(t.CDN, kn, err == nil)
 	if t.keep {
 		listed := make(map[netip.Prefix]bool, len(l.Entries))
 		for _, e := range l.Entries {
@@ -586,9 +601,9 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		if kn.empty.IsZero() {
 			kn.empty = kn.read
 		}
-		c = k.checks[t.List]
+		c = k.checks[t.ID]
 		c.Next = kn.empty.Add(emptyFor).UTC()
-		k.checks[t.List] = c
+		k.checks[t.ID] = c
 		p.paced(start, 0)
 		return
 	default:
@@ -601,7 +616,7 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		if !going || len(off) == 0 {
 			break
 		}
-		off = off[:min(len(off), cloudflareBatch)]
+		off = off[:min(len(off), batch)]
 		if ok = p.remove(ctx, t, kn, off); !ok {
 			break
 		}
@@ -655,17 +670,28 @@ func (p *Pusher) rests(then time.Time) {
 	}
 }
 
+// accountOf is what now names another of than was, for a person.
+func accountOf(now, was List) string {
+	switch {
+	case now.CDN != was.CDN:
+		return "CDN"
+	case was.CDN == Fastly:
+		return "service"
+	}
+	return "account"
+}
+
 // gone forgets the list t, which holds nothing of tempeh's any more.
 func (p *Pusher) gone(t target, why string) {
 	k := &p.keeper
-	name := k.checks[t.List].List
+	name := k.checks[t.ID].List
 	if err := p.Lists.Drop(t.list()); err != nil {
-		k.lists[t.List].again = true
+		k.lists[t.ID].again = true
 		p.Log.Warn("edge_push: a list that is empty again is not forgotten", "list", name, "err", err)
 		return
 	}
-	delete(k.lists, t.List)
-	delete(k.checks, t.List)
+	delete(k.lists, t.ID)
+	delete(k.checks, t.ID)
 	p.Log.Info("edge_push: a list at the CDN is done with", "list", name, "why", why)
 }
 
@@ -688,7 +714,7 @@ func (p *Pusher) paced(start time.Time, n int) {
 // for: only that says whether a change was made. One look that is whole is
 // enough; an entry someone else took off or put back proves nothing, so one
 // entry that is as asked for will do.
-func (p *Pusher) shown(kn *known, whole bool) {
+func (p *Pusher) shown(cdn string, kn *known, whole bool) {
 	k, now := &p.keeper, p.now()
 	if len(kn.removed)+len(kn.added) == 0 || !whole {
 		return
@@ -697,7 +723,7 @@ func (p *Pusher) shown(kn *known, whole bool) {
 	for _, e := range kn.entries {
 		ids[e.ID], there[e.Prefix] = true, true
 	}
-	const no = "Cloudflare took the change, and the list does not show it"
+	no := errors.New(NameOf(cdn) + " took the change, and the list does not show it")
 	if n := len(kn.removed); n > 0 {
 		if slices.ContainsFunc(kn.removed, func(id string) bool { return !ids[id] }) {
 			k.removals.worked(now)
@@ -705,14 +731,14 @@ func (p *Pusher) shown(kn *known, whole bool) {
 				k.adds.Next = time.Time{} // there is room again
 			}
 		} else {
-			p.failed(kindRemove, errors.New(no))
+			p.failed(kindRemove, no)
 		}
 	}
 	if n := len(kn.added); n > 0 {
 		if slices.ContainsFunc(kn.added, func(x netip.Prefix) bool { return there[x] }) {
 			k.adds.worked(now)
 		} else {
-			p.failed(kindAdd, errors.New(no))
+			p.failed(kindAdd, no)
 		}
 	}
 	kn.removed, kn.added = nil, nil
@@ -765,7 +791,7 @@ func (p *Pusher) still(ctx context.Context, t target, kn *known) (off []Listed, 
 	if now := p.now(); now.Sub(kn.read).Abs() > fresh || ctx.Err() != nil {
 		return nil, nil, false
 	}
-	if named := o.Cloudflare.Account == t.Account && o.Cloudflare.List == t.List && o.Mode == ModeOn; named != t.keep {
+	if named := o.List.CDN == t.CDN && o.List.Account == t.Account && o.List.ID == t.ID && o.Mode == ModeOn; named != t.keep {
 		return nil, nil, false
 	}
 	if term := p.keeper.term; !p.lead(ctx, o) || p.keeper.term != term {
@@ -782,7 +808,7 @@ func (p *Pusher) remove(ctx context.Context, t target, kn *known, off []Listed) 
 	for _, e := range off {
 		ids = append(ids, e.ID)
 	}
-	taken, done := p.change(ctx, t, kindRemove, func(ctx context.Context) (string, error) { return p.Client.Remove(ctx, t.Cloudflare, ids) })
+	taken, done := p.change(ctx, t, kindRemove, func(ctx context.Context) (Carried, error) { return p.Client.Remove(ctx, t.List, ids) })
 	if taken {
 		if len(kn.removed) == 0 {
 			kn.waits = p.now()
@@ -818,7 +844,7 @@ func (p *Pusher) add(ctx context.Context, t target, kn *known, on []Entry) bool 
 		entries = append(entries, Listed{Prefix: e.Prefix, Mark: Mark{Of: id, Ban: e.Ban, Until: e.Until}})
 		prefixes = append(prefixes, e.Prefix)
 	}
-	taken, done := p.change(ctx, t, kindAdd, func(ctx context.Context) (string, error) { return p.Client.Add(ctx, t.Cloudflare, entries) })
+	taken, done := p.change(ctx, t, kindAdd, func(ctx context.Context) (Carried, error) { return p.Client.Add(ctx, t.List, entries) })
 	if taken {
 		kn.added, kn.again = prefixes, true
 		p.keeper.passed(p.now(), len(on), len(on))
@@ -850,10 +876,10 @@ func (k *keeper) passed(now time.Time, added, changed int) {
 	k.passes = append(k.passes, pass{at: now, added: added, change: changed})
 }
 
-// change makes one change and waits until Cloudflare has carried it out.
-// taken: it may have been made, which the next look tells; done: Cloudflare
-// says it was.
-func (p *Pusher) change(ctx context.Context, t target, kind string, ask func(context.Context) (string, error)) (taken, done bool) {
+// change makes one change and waits until the CDN has carried it out. taken:
+// it may have been made, which the next look tells; done: the CDN says it
+// was.
+func (p *Pusher) change(ctx context.Context, t target, kind string, ask func(context.Context) (Carried, error)) (taken, done bool) {
 	k := &p.keeper
 	ends := k.until
 	if !p.certain() {
@@ -861,7 +887,7 @@ func (p *Pusher) change(ctx context.Context, t target, kind string, ask func(con
 	}
 	ctx, cancel := context.WithDeadline(ctx, ends)
 	defer cancel()
-	op, err := ask(ctx)
+	c, err := ask(ctx)
 	if ctx.Err() != nil && err != nil {
 		return true, false
 	}
@@ -873,17 +899,20 @@ func (p *Pusher) change(ctx context.Context, t target, kind string, ask func(con
 		if known && a.Refused() {
 			p.rests(p.now().Add(retryAfter))
 		}
+		if known && t.CDN == Fastly && !a.Throttled() && !a.Refused() {
+			k.lists[t.ID].again = true // it does not say whether some of the batch was carried out
+		}
 		return !known, false
 	}
-	if op == "" {
-		return true, false // the next look tells
+	if c.Done || c.Op == "" {
+		return true, c.Done // or the next look tells
 	}
-	k.open = &Operation{ID: op, Account: t.Account, Kind: kind, Since: p.now().UTC()}
+	k.open = &Operation{ID: c.Op, Account: t.Account, Kind: kind, Since: p.now().UTC()}
 	for _, d := range []time.Duration{1, 2, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5} {
 		if p.rest(ctx, d*time.Second) != nil {
 			return true, false
 		}
-		if over, err := p.Client.Operation(ctx, t.Cloudflare, op); over {
+		if over, err := p.Client.Operation(ctx, t.List, c.Op); over {
 			k.open = nil
 			if err != nil {
 				p.failed(kind, err)
@@ -910,9 +939,9 @@ func (p *Pusher) counts(kind string, taken bool) {
 // operation asks about the change that was not finished, at most once a
 // minute, and reports whether it is over. Until then nothing is changed:
 // Cloudflare carries out one change of an account's lists at a time.
-func (p *Pusher) operation(ctx context.Context, l Cloudflare) bool {
+func (p *Pusher) operation(ctx context.Context, l List) bool {
 	k, now := &p.keeper, p.now()
-	if !CloudflareID(k.open.ID) || k.open.Account != l.Account || now.Sub(k.open.Since) >= openFor {
+	if k.open.Account != l.Account || now.Sub(k.open.Since) >= openFor {
 		k.open = nil // the list says what came of it
 		return true
 	}
@@ -939,7 +968,7 @@ func (p *Pusher) operation(ctx context.Context, l Cloudflare) bool {
 func (p *Pusher) age(o *Options, t target, kn *known) {
 	k, now := &p.keeper, p.now()
 	off, on := p.diff(o, kn.entries, t.keep)
-	c := k.checks[t.List]
+	c := k.checks[t.ID]
 	c.Entries, c.Remove, c.Add, c.Overdue, c.Oldest = len(kn.entries), len(off), len(on), 0, time.Time{}
 	over := make(map[string]time.Time, len(off))
 	for _, e := range off {
@@ -972,7 +1001,7 @@ func (p *Pusher) age(o *Options, t target, kn *known) {
 		asked := setOf(kn.added)
 		p.knows(o, &c, kn.entries, func(e Entry) bool { return asked[e.Prefix] })
 	}
-	k.checks[t.List] = c
+	k.checks[t.ID] = c
 }
 
 // count brings the numbers of every list up to date, as bans end and new ones
@@ -981,12 +1010,12 @@ func (p *Pusher) count(o *Options, targets []target) {
 	k := &p.keeper
 	off, on := 0, 0
 	for _, t := range targets {
-		if kn := k.lists[t.List]; kn != nil && !kn.read.IsZero() {
+		if kn := k.lists[t.ID]; kn != nil && !kn.read.IsZero() {
 			p.age(o, t, kn)
 			off, on = off+len(kn.removed), on+len(kn.added) // asked for, not seen yet
 		}
-		off += k.checks[t.List].Remove
-		on += k.checks[t.List].Add
+		off += k.checks[t.ID].Remove
+		on += k.checks[t.ID].Add
 	}
 	// What failed is over once there is nothing of it left to do.
 	if off == 0 && k.removals.Error != "" {
@@ -1001,10 +1030,10 @@ func (p *Pusher) count(o *Options, targets []target) {
 // that leads knows.
 func (p *Pusher) publish(ctx context.Context, o *Options, targets []target) {
 	k := &p.keeper
-	rec := record{Adds: k.adds, Removals: k.removals, Open: k.open, Pause: k.pause, Told: k.told, ToldOver: k.toldOver, Settings: o.settings()}
+	rec := record{Adds: k.adds, Removals: k.removals, Open: k.open, Pause: k.pause, For: k.of, Told: k.told, ToldOver: k.toldOver, Settings: o.settings()}
 	current := false
 	for _, t := range targets {
-		c, ok := k.checks[t.List]
+		c, ok := k.checks[t.ID]
 		if o.NoAddress { // set since
 			c.Example = ""
 		}
@@ -1024,6 +1053,6 @@ func (p *Pusher) publish(ctx context.Context, o *Options, targets []target) {
 	p.rec = rec
 	p.mu.Unlock()
 	// Even when this worker is to stop: the next one has to know what is under
-	// way at Cloudflare.
+	// way at the CDN.
 	p.save(context.WithoutCancel(ctx), rec)
 }

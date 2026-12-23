@@ -14,8 +14,9 @@ type EdgeKept struct {
 	At time.Time `json:"at"`
 }
 
-// EdgeList is a list at a CDN: its account's id and its own.
-type EdgeList struct{ Account, List string }
+// EdgeList is a list at a CDN: the CDN's name ("cloudflare"), the id of the
+// account or service it belongs to, and its own.
+type EdgeList struct{ CDN, Account, List string }
 
 // maxEdgeLists bounds the table: there is one id and one list as a rule.
 const maxEdgeLists = 16
@@ -33,7 +34,7 @@ type EdgeLists struct {
 	r *Records[EdgeKept]
 }
 
-var edgeKey = regexp.MustCompile(`^(id [0-9a-f]{8}|list [0-9a-f]{32} [0-9a-f]{32})$`)
+var edgeKey = regexp.MustCompile(`^(id [0-9a-f]{8}|list [0-9a-f]{32} [0-9a-f]{32}|list fastly [0-9A-Za-z]{15,40} [0-9A-Za-z]{15,40})$`)
 
 // NewEdgeLists loads the table from file if it exists ("" keeps it in
 // memory).
@@ -94,15 +95,26 @@ func (e *EdgeLists) Lists() []EdgeList {
 	}
 	var out []EdgeList
 	for k := range e.r.Snapshot() {
-		if f := strings.Fields(k); f[0] == "list" {
-			out = append(out, EdgeList{Account: f[1], List: f[2]})
+		switch f := strings.Fields(k); {
+		case f[0] != "list":
+		case len(f) == 3:
+			out = append(out, EdgeList{CDN: "cloudflare", Account: f[1], List: f[2]})
+		default:
+			out = append(out, EdgeList{CDN: f[1], Account: f[2], List: f[3]})
 		}
 	}
 	slices.SortFunc(out, func(a, b EdgeList) int { return strings.Compare(a.key(), b.key()) })
 	return out
 }
 
-func (l EdgeList) key() string { return "list " + l.Account + " " + l.List }
+// key is the list's in the table. One at Cloudflare is written without the
+// CDN's name, as when tempeh knew no other.
+func (l EdgeList) key() string {
+	if l.CDN == "cloudflare" {
+		return "list " + l.Account + " " + l.List
+	}
+	return "list " + l.CDN + " " + l.Account + " " + l.List
+}
 
 // Keep writes down that l may hold entries of this tempeh's from now on.
 func (e *EdgeLists) Keep(l EdgeList) error {
