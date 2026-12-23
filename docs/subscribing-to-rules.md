@@ -58,6 +58,49 @@ than the source. A pack you leave out runs as the image has it.
 
 Turn the subscription off, and the image's copy runs again.
 
+## Rules from the community
+
+Rules others wrote for an application or an attack tempeh's own do not
+cover, such as WordPress. They come from
+[`rules/community/`](../rules/community) of the same repository. A person
+reads each one before it is signed.
+
+```yaml
+rule_sources:
+  sources:
+    - preset: community
+      packs: [wordpress]       # none named: all, those to come too
+```
+
+Or turn it on under *Subscribed rules*, or with `tempeh ctl rule-sources
+add community`. *packs* says what each is for, so keep those you have a use
+for.
+
+They stay other people's rules. Their ids start with `community.`, new ones
+start in shadow, changes to enforced ones wait, and `trust: full` is
+refused. None of them can let a request through or lower the score, and none
+asks for a report to AbuseIPDB. Your own [`reports.abuseipdb.rules`](sigma-rules.md#reports-to-abuseipdb)
+count for them too once enforced, by tag as well: `tag:exploit` there fits
+theirs.
+
+### Giving one of yours
+
+*pass on* beside a rule of your own, then *everyone, through GitHub*, shows
+it as a finished file, checked as the pull request will be. The button opens
+GitHub with that file, and you propose it there with your account.
+
+```sh
+tempeh ctl contribute cart     # the file, and the address that opens it at GitHub
+```
+
+tempeh sends nothing by itself. A rule that names a host, an address or a
+secret of this tempeh gets no such button, with the same limits as [one sent
+to a hub](#rules-from-the-nodes). Other names in it, comments included, are
+listed: read it before you publish it.
+
+What is taken and what is not stands in
+[CONTRIBUTING.md](../CONTRIBUTING.md).
+
 ## Sharing rules between your own tempehs
 
 One tempeh can be the source of your others, its nodes: rules you write on
@@ -117,7 +160,7 @@ own up to the hub, where it waits until an admin takes it. Then it is a
 rule added on the hub like any, and reaches the others.
 
 Turn it on at the hub: *take rules they send* under *Rules you share*,
-`ctl rule-hub on -host … -inbox`, or `inbox: true`. On the node, *send*
+`ctl rule-hub on -host … -inbox`, or `inbox: true`. On the node, *pass on*
 beside a rule shows what goes out, then sends it:
 
 ```sh
@@ -153,6 +196,9 @@ from a policy file on the hub cannot be replaced from outside.
 The node hears of the answer with its next look. While its own rule is
 enforced, the hub's copy stands back, so nothing counts twice. Delete yours
 to follow the hub's: without `trust: full` that one starts in shadow.
+
+Write comments with `#`, above the condition: a rule with `//` in it is not
+taken, as YAML can fold what follows into the comment.
 
 Ten rules of a node can wait at once, 16 KB each and 32 levels deep. A new
 version takes the place of the one that waits. Take a node's token back, and
@@ -244,6 +290,8 @@ every subscriber has the new one.
   change them.
 - **The number.** A file older than the last one is refused, and so is a
   different one with the same number.
+- **The name.** tempeh's own rules and the community's are signed with one
+  key, so each is taken only under its own name.
 - **The address.** Only `https://`, no redirect, no loopback or cloud
   metadata, 8 MB at most.
 

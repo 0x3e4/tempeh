@@ -59,9 +59,9 @@ Commands:
   bypass                          list the bypasses in effect
   rule-sources                    the rules subscribed to (rule_sources), and the
                                   changes to enforced ones that wait
-  rule-sources add tempeh|<name> -url <url> -key <key> [-packs a,b] [-trust review|full]
-                                  subscribe; tempeh's own rules need no -url and
-                                  -key; written into tempeh.yaml
+  rule-sources add tempeh|community|<name> -url <url> -key <key> [-packs a,b] [-trust review|full]
+                                  subscribe; tempeh's own rules and the community's
+                                  need no -url and -key; written into tempeh.yaml
   rule-sources add <name> -join <code>
                                   take the rules of another tempeh of yours, with
                                   the connection code its rule-hub gave
@@ -72,6 +72,9 @@ Commands:
   rule-sources send <name> <rule-id> [-note text] [-yes]
                                   a rule of your own to a rule hub, which may take
                                   it; without -yes only shows what would be sent
+  contribute <rule-id>            a rule of your own as a file for the community,
+                                  and the address that opens it at GitHub for a
+                                  pull request; sends nothing
   edge-push                       the bans a list at the CDN would hold (edge_push),
                                   those held back and why, and how the list is
   edge-push sync                  look at the CDN's list now
@@ -313,6 +316,8 @@ func cmdCtl(args []string) error {
 		return c.edgePush(rest)
 	case "rule-sources":
 		return c.ruleSources(rest)
+	case "contribute":
+		return c.contribute(rest)
 	case "rule-hub":
 		return c.ruleHub(rest)
 	case "stats":

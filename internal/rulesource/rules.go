@@ -86,11 +86,11 @@ func (e *entry) refusedFor(src Source) string {
 	// report in this gateway's name, is not theirs to say.
 	switch {
 	case e.spec.Action == string(engine.ActionAllow):
-		return "it lets requests through (action: allow), which needs trust: full"
+		return "it lets requests through (action: allow)" + needsFull(src)
 	case e.spec.Score < 0:
-		return "it lowers the score, which needs trust: full"
+		return "it lowers the score" + needsFull(src)
 	case len(e.spec.Report) > 0:
-		return "it reports clients to AbuseIPDB (report), which needs trust: full"
+		return "it reports clients to AbuseIPDB (report)" + needsFull(src)
 	}
 	return ""
 }
@@ -112,7 +112,9 @@ func entries(p Pack) ([]entry, error) {
 		var id struct {
 			ID string `yaml:"id"`
 		}
-		if err := n.Decode(&id); err != nil || id.ID == "" {
+		if err := n.Decode(&id); err != nil {
+			return nil, fmt.Errorf("rule %d: %w", i+1, err)
+		} else if id.ID == "" {
 			return nil, fmt.Errorf("rule %d has no id", i+1)
 		}
 		e := entry{Rule: Rule{ID: id.ID, Pack: p.Name}}

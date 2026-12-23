@@ -133,7 +133,7 @@ func TestRuleSourcesOnTheDashboard(t *testing.T) {
 	}
 
 	rep := call(200, "GET", "/api/rule-sources", "")
-	if len(rep.Sources) != 0 || len(rep.Presets) != 1 || rep.Presets[0].Name != "tempeh" || !rep.Writes {
+	if len(rep.Sources) != 0 || len(rep.Presets) != 2 || rep.Presets[0].Name != "tempeh" || rep.Presets[1].Name != "community" || !rep.Writes {
 		t.Fatalf("nothing yet: %+v", rep)
 	}
 	for body, want := range map[string]int{

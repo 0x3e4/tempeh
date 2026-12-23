@@ -9,6 +9,8 @@ import (
 
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
+
+	"github.com/0x3e4/tempeh/internal/policy"
 )
 
 // Own is what names this machine and its sites. A rule or a note that has
@@ -103,9 +105,21 @@ func (o Own) In(text string) []string {
 
 // Named is the hosts and addresses a rule names in its strings, for whoever
 // sends it to look at: those In does not know may still be private.
-func Named(when string) []string {
+func Named(when string) []string { return named(quoted.FindAllString(when, 200)) }
+
+// Told is Named for a rule that everyone will read: what its strings name,
+// and what its words do, the comments of text included.
+func Told(text string, spec policy.Spec) []string {
+	said := []string{spec.Title, spec.Description, strings.Join(spec.Tags, " ")}
+	for _, c := range comment.FindAllStringSubmatch(text, 500) {
+		said = append(said, c[1])
+	}
+	return named(append(quoted.FindAllString(conditions(spec), 200), said...))
+}
+
+func named(texts []string) []string {
 	out := []string{}
-	for _, s := range quoted.FindAllString(when, 200) {
+	for _, s := range texts {
 		s = plainText(s)
 		for _, h := range hostText.FindAllString(s, 50) {
 			if d, icann := publicsuffix.PublicSuffix(h); icann && d != h {
@@ -121,7 +135,16 @@ func Named(when string) []string {
 	return out[:min(len(out), 20)]
 }
 
+// conditions is what of a rule is CEL.
+func conditions(s policy.Spec) string {
+	if s.Rate == nil {
+		return s.When
+	}
+	return s.When + "\n" + s.Rate.By
+}
+
 var (
+	comment   = regexp.MustCompile(`(?m)(?:^|\s)#(.*)$`)
 	quoted    = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`)
 	hostText  = regexp.MustCompile(`[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:[a-z]{2,}|xn--[a-z0-9-]+)`)
 	addrText  = regexp.MustCompile(`[0-9a-f:]*:[0-9a-f:]*:[0-9a-f:.]*(?:/[0-9]{1,3})?|[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:/[0-9]{1,2})?`)
@@ -159,9 +182,15 @@ func hasName(s, name string) bool {
 	}
 }
 
+func letter(c byte) bool { return c >= 'a' && c <= 'z' || c == '_' }
+
 func addresses(s string) []netip.Prefix {
 	var out []netip.Prefix
-	for _, t := range addrText.FindAllString(s, 1000) {
+	for _, at := range addrText.FindAllStringIndex(s, 1000) {
+		t := s[at[0]:at[1]]
+		if strings.Contains(t, ":") && (at[0] > 0 && letter(s[at[0]-1]) || at[1] < len(s) && letter(s[at[1]])) {
+			continue // the e::e of Runtime::exec
+		}
 		p, err := netip.ParsePrefix(t)
 		if err != nil {
 			a, err := netip.ParseAddr(strings.TrimRight(strings.SplitN(t, "/", 2)[0], "."))

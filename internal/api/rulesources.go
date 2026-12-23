@@ -85,8 +85,8 @@ type RuleSources struct {
 	Sources []RuleSourceView `json:"sources"`
 	// Presets are the sources built in that are not subscribed to.
 	Presets []RulePreset `json:"presets"`
-	// Sendable are the rules of this machine that can go to a hub, when one
-	// is among the sources.
+	// Sendable are the rules of this machine that can go to a hub, or to
+	// the community.
 	Sendable []string `json:"sendable,omitempty"`
 	Every    string   `json:"every,omitempty"`
 	Writes   bool     `json:"writes"` // changes go into tempeh.yaml
@@ -102,7 +102,7 @@ type RulePreset struct {
 
 func (a *API) ruleSources() RuleSources {
 	cfg := a.Config()
-	rep := RuleSources{Sources: []RuleSourceView{}, Presets: []RulePreset{}}
+	rep := RuleSources{Sources: []RuleSourceView{}, Presets: []RulePreset{}, Sendable: rulesource.OwnRules(a.Edge.Engine.Rules().Files)}
 	if cfg.RuleSources.Every > 0 {
 		rep.Every = cfg.RuleSources.Every.String()
 	}
@@ -120,9 +120,7 @@ func (a *API) ruleSources() RuleSources {
 	for _, src := range cfg.RuleSources.Sources {
 		v := RuleSourceView{Source: src, Offers: []rulesource.PackInfo{}, Changes: []RuleChange{}, Rules: count[src.Name],
 			Private: src.TokenFile != "" || state.RuleSourceToken(secrets, src.Name, src.URL) != ""}
-		if v.Hub = v.Private && src.InboxURL() != ""; v.Hub && rep.Sendable == nil {
-			rep.Sendable = rulesource.OwnRules(a.Edge.Engine.Rules().Files)
-		}
+		v.Hub = v.Private && src.InboxURL() != ""
 		if src.Every > 0 {
 			v.Every = src.Every.String()
 		}

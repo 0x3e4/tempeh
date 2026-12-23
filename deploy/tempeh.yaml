@@ -517,6 +517,8 @@ policies:
 #   every: 6h                      # 0s: only when asked
 #   sources:
 #     - preset: tempeh
+#     - preset: community          # rules others contributed, as community.<id>
+#       packs: [wordpress]         # none named: all
 #     - name: team                 # its rules run as team.<id>
 #       url: https://rules.example.com/release.json
 #       key: "ed25519:..."         # the publisher's

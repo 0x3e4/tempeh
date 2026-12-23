@@ -71,6 +71,16 @@ type State struct {
 	rel *Release
 }
 
+// OwnPacks are tempeh's own packs a source of them brought, which run here
+// in place of the image's.
+func (st *State) OwnPacks(src Source) []Pack {
+	rel := st.release()
+	if !src.stands || rel == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(rel.Packs), func(p Pack) bool { return !slices.Contains(st.Packs, p.Name) })
+}
+
 // NextID is the id the new version of a rule runs under while it waits.
 // No rule can be published or added with an @ in its id.
 func NextID(id string) string { return id + nextSuffix }
@@ -105,7 +115,7 @@ func (d *Diff) Any() bool {
 
 // Accepts says why a release may not follow what prev has, nil when it may.
 func Accepts(prev *State, src Source, rel *Release, text string) error {
-	if src.stands && rel.Name != src.Name {
+	if src.Preset != "" && rel.Name != src.Name {
 		return fmt.Errorf("the release is %s's, not %s's", rel.Name, src.Name)
 	}
 	if prev == nil || prev.Identity != src.identity() {

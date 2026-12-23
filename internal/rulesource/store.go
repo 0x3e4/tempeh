@@ -114,6 +114,7 @@ type PackInfo struct {
 	Name  string `json:"name"`
 	Rules int    `json:"rules"`
 	Taken bool   `json:"taken"`
+	About string `json:"about,omitempty"` // the publisher's words
 }
 
 // PackInfos are the packs of the release the state is from.
@@ -125,7 +126,7 @@ func (st *State) PackInfos(src Source) []PackInfo {
 	}
 	for _, p := range rel.Packs {
 		list, _ := entries(p)
-		out = append(out, PackInfo{Name: p.Name, Rules: len(list), Taken: src.Wants(p.Name)})
+		out = append(out, PackInfo{Name: p.Name, Rules: len(list), Taken: src.Wants(p.Name), About: p.About()})
 	}
 	return out
 }

@@ -107,6 +107,97 @@ func TestSendARuleToTheHub(t *testing.T) {
 	}
 }
 
+// A rule as a file for the community: shown, checked, and sent nowhere.
+func TestContributeARule(t *testing.T) {
+	e, _, _ := hubEnv(t)
+	c := dashboardActions(t, e)
+	call := func(want int, method, p, body string, out any) string {
+		t.Helper()
+		code, b := c.do(method, p, body, nil)
+		if code != want {
+			t.Fatalf("%s %s: %d %s", method, p, code, b)
+		}
+		if out != nil {
+			if err := json.Unmarshal([]byte(b), out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return b
+	}
+	if err := e.a.Edge.Hosts.Add(state.HostEntry{Name: "added.example.net"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, y := range []string{
+		"id: fine\ntitle: Requests for a fine page\nwhen: 'req.path == \"/fine\"'\naction: block\n",
+		"id: mine\ntitle: Requests for added.example.net\nwhen: 'req.path == \"/mine\"'\naction: block\n",
+		"id: lets-in\ntitle: Lets a page through\nwhen: 'req.path == \"/in\"'\naction: allow\n",
+		"# Seen at intern.example.org.\nid: told\ntitle: Requests for another page\nwhen: 'req.path == \"/told\"'\naction: block\n",
+		"id: short\ntitle: Log4j\nwhen: 'req.path == \"/short\"'\naction: block\n",
+	} {
+		call(201, "POST", "/api/policies", y, nil)
+	}
+	var rep RuleSources
+	call(200, "GET", "/api/rule-sources", "", &rep)
+	if !slices.Contains(rep.Sendable, "fine") {
+		t.Errorf("without a hub: %q", rep.Sendable)
+	}
+	var p RuleContribution
+	call(200, "GET", "/api/rules/fine/contribution", "", &p)
+	if p.File != "fine.yaml" || !strings.HasPrefix(p.YAML, "# Requests for a fine page\n\nrules:\n  - id: fine\n") ||
+		!strings.HasPrefix(p.URL, "https://github.com/0x3e4/tempeh/new/main/rules/community?filename=fine.yaml&value=") || len(p.Own) > 0 || p.Why != "" {
+		t.Errorf("%+v", p)
+	}
+	p = RuleContribution{}
+	call(200, "GET", "/api/rules/mine/contribution", "", &p)
+	if p.URL != "" || !slices.Contains(p.Own, "added.example.net") {
+		t.Errorf("it names a site of this tempeh: %+v", p)
+	}
+	p = RuleContribution{}
+	call(200, "GET", "/api/rules/lets-in/contribution", "", &p)
+	if p.URL != "" || !strings.HasPrefix(p.Why, "lets-in: it lets requests through") {
+		t.Errorf("it lets requests through: %+v", p)
+	}
+	p = RuleContribution{}
+	call(200, "GET", "/api/rules/told/contribution", "", &p)
+	if p.URL == "" || !slices.Equal(p.Named, []string{"intern.example.org"}) {
+		t.Errorf("a comment names a host: %+v", p)
+	}
+	p = RuleContribution{}
+	call(200, "GET", "/api/rules/short/contribution", "", &p)
+	if p.URL != "" || !strings.Contains(p.Why, "description") {
+		t.Errorf("it does not say what it finds: %+v", p)
+	}
+	call(404, "GET", "/api/rules/nobody/contribution", "", nil)
+}
+
+// The community's rules are taken as anyone else's, and never in full.
+func TestSubscribeToTheCommunity(t *testing.T) {
+	e := setup(t)
+	path := withConfigFile(t, e)
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, append(b, []byte("rule_sources: {dir: "+filepath.ToSlash(filepath.Join(e.dir, "sources"))+"}\n")...), 0o644)
+	if _, err := e.a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	c := dashboardActions(t, e)
+	e.a.RuleSources = &fakeSourcer{t: t, a: e.a, seq: 1, yaml: "rules: []\n"}
+	do := func(want int, method, p, body string) {
+		t.Helper()
+		if code, b := c.do(method, p, body, nil); code != want {
+			t.Fatalf("%s %s %s: %d %s", method, p, body, code, b)
+		}
+	}
+	do(400, "POST", "/api/rule-sources", `{"preset":"community","trust":"full"}`)
+	do(200, "POST", "/api/rule-sources", `{"preset":"community"}`)
+	fileHas(t, path, "preset: community")
+	do(400, "PUT", "/api/rule-sources/community", `{"trust":"full"}`)
+	do(200, "PUT", "/api/rule-sources/community", `{"packs":["shop"],"trust":"review"}`)
+	fileHas(t, path, "- shop")
+	fileLacks(t, path, "trust:")
+	do(200, "DELETE", "/api/rule-sources/community", "")
+	fileLacks(t, path, "community")
+}
+
 func TestTheHubsInbox(t *testing.T) {
 	e, f, path := hubEnv(t)
 	c := dashboardActions(t, e)

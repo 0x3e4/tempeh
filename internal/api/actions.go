@@ -1102,6 +1102,7 @@ func (a *API) dashboardActions(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/rule-sources/{name}", adm(a.removeRuleSource))
 	mux.HandleFunc("POST /api/rule-sources/{name}/sync", adm(a.syncRuleSource))
 	mux.HandleFunc("POST /api/rule-sources/{name}/changes/{id}", adm(a.decideRuleChange))
+	mux.HandleFunc("GET /api/rules/{id}/contribution", a.adminRead(a.contributeRule))
 	mux.HandleFunc("GET /api/rule-sources/{name}/send/{id}", a.adminRead(a.previewRuleSend))
 	mux.HandleFunc("POST /api/rule-sources/{name}/send/{id}", adm(a.sendRule))
 	mux.HandleFunc("POST /api/rule-hub/inbox/{id}", adm(a.decideHubRule))

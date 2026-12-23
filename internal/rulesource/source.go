@@ -60,13 +60,22 @@ type Source struct {
 type Preset struct {
 	Name, Title, URL string
 	Keys             []string
+	// Stands: its rules keep their ids and stand in for the copies in the
+	// image. Those of one that does not are other people's.
+	Stands bool
 }
 
-// Presets are the sources built in: tempeh's own rules, as its repository
-// publishes them.
+// Presets are the sources built in, as tempeh's repository publishes them:
+// its own rules, and those others contributed. One key signs both; which of
+// the two a release is stands in it (Accepts).
 var Presets = []Preset{{
 	Name: "tempeh", Title: "tempeh's own rules",
-	URL:  "https://raw.githubusercontent.com/0x3e4/tempeh/main/rules/release.json",
+	URL:    "https://raw.githubusercontent.com/0x3e4/tempeh/main/rules/release.json",
+	Keys:   []string{tempehKey},
+	Stands: true,
+}, {
+	Name: Community, Title: "rules from the community",
+	URL:  "https://raw.githubusercontent.com/0x3e4/tempeh/main/rules/community.json",
 	Keys: []string{tempehKey},
 }}
 
@@ -78,18 +87,23 @@ func (s *Source) Resolve() error {
 	if s.Preset != "" {
 		i := slices.IndexFunc(Presets, func(p Preset) bool { return p.Name == s.Preset })
 		if i < 0 {
-			return fmt.Errorf("rule_sources: no preset %q (there is: tempeh)", s.Preset)
+			return fmt.Errorf("rule_sources: no preset %q (there are: tempeh, %s)", s.Preset, Community)
 		}
 		p := Presets[i]
 		if s.Name != "" && s.Name != p.Name || s.URL != "" && s.URL != p.URL || s.Key != "" {
 			return fmt.Errorf("rule_sources: preset %s brings its name, url and key: leave them out", s.Preset)
 		}
-		s.Name, s.URL, s.keys, s.stands = p.Name, p.URL, p.Keys, true
+		s.Name, s.URL, s.keys, s.stands = p.Name, p.URL, p.Keys, p.Stands
+		if !p.Stands && s.Trust == TrustFull {
+			return fmt.Errorf("rule_sources: preset %s: its rules start in shadow and changes wait, always: leave trust out", s.Preset)
+		}
 	} else {
 		if !sourceName.MatchString(s.Name) {
 			return fmt.Errorf("rule_sources: name %q: up to 32 lowercase letters, digits and -", s.Name)
 		}
-		if slices.ContainsFunc(Presets, func(p Preset) bool { return p.Name == s.Name }) {
+		// A source of one's own may be named community: some were before
+		// there was the preset.
+		if slices.ContainsFunc(Presets, func(p Preset) bool { return p.Stands && p.Name == s.Name }) {
 			return fmt.Errorf("rule_sources: %s is a preset's name: write preset: %s, or give yours another", s.Name, s.Name)
 		}
 		if err := checkURL(s.URL); err != nil {
@@ -108,7 +122,7 @@ func (s *Source) Resolve() error {
 	if s.Every != 0 && s.Every < time.Minute {
 		return fmt.Errorf("rule_sources: %s: every must be at least 1m", s.Name)
 	}
-	if s.TokenFile != "" && s.stands {
+	if s.TokenFile != "" && s.Preset != "" {
 		return fmt.Errorf("rule_sources: preset %s takes no token", s.Preset)
 	}
 	switch s.Trust {

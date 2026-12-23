@@ -6,13 +6,14 @@
 ├── internal/             the packages below (importable only from this module)
 ├── policies/             default CEL policies
 ├── rules/release.json    the policies as subscribers get them, signed
+├── rules/community/      rules others contributed, a file for each topic; signed in rules/community.json
 ├── rules/sigma/          local Sigma rules; SigmaHQ rules are synced into sigmahq/
 ├── deploy/               tempeh.yaml, tempeh.local.yaml (go run), nginx.conf (demo site), docs-nginx.conf, lb/ (HAProxy, nginx, Traefik, Caddy), monitoring
 ├── docs/                 the documentation, a page per topic, with its logo, screenshots and the site's stylesheet
 ├── scripts/demo.sh       sends normal and malicious requests
 ├── scripts/rollout.sh    updates the workers one at a time
 ├── scripts/docs.sh       makes docs/ into the documentation site (with docs.awk)
-├── scripts/sign-rules.sh signs policies/ into rules/release.json
+├── scripts/sign-rules.sh signs policies/ into rules/release.json, rules/community/ into rules/community.json
 ├── scripts/fuzz.sh       runs every fuzz target, one after another
 ├── scripts/landmask.go   the dashboard's world map, countrymask.go its countries, countrycells.go their cells for internal/geo
 ├── scripts/cdnranges.go  the ranges of the CDNs trusted_proxies knows by name, before a release
@@ -20,7 +21,7 @@
 ├── Makefile              build, test, vet, bench, fuzz, sigma-sync, check, docker, demo
 ├── Dockerfile            build → distroless runtime, plus the enforcer and docs targets
 ├── compose.yml.example   HAProxy + two tempeh workers + nginx; profiles monitoring · kernel · notify · docs
-├── CHANGELOG.md, SECURITY.md
+├── CHANGELOG.md, SECURITY.md, CONTRIBUTING.md
 └── setup.sh              asks how tempeh should run here and writes compose.yml, config/ (tempeh.yaml in config/tempeh/) and .env
 ```
 

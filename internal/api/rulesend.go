@@ -13,6 +13,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/confedit"
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/policy"
 	"github.com/0x3e4/tempeh/internal/report"
 	"github.com/0x3e4/tempeh/internal/rulesource"
 	"github.com/0x3e4/tempeh/internal/state"
@@ -78,13 +79,7 @@ func (a *API) sendPreview(w http.ResponseWriter, r *http.Request) (RuleSendPrevi
 		writeErr(w, http.StatusConflict, src.Name+" is no hub: only another tempeh that shares its rules can take one")
 		return p, src, false
 	}
-	var err error
-	if p.YAML, err = rulesource.OwnRule(a.Edge.Engine.Rules().Files, id); err != nil {
-		code := http.StatusConflict
-		if errors.Is(err, rulesource.ErrNotOwn) {
-			code = http.StatusNotFound
-		}
-		writeErr(w, code, err.Error())
+	if p.YAML, ok = a.ownRule(w, id); !ok {
 		return p, src, false
 	}
 	p.Hash = rulesource.TextHash(p.YAML)
@@ -92,13 +87,89 @@ func (a *API) sendPreview(w http.ResponseWriter, r *http.Request) (RuleSendPrevi
 	if err != nil {
 		p.Why = err.Error()
 	}
-	own := a.ownNames()
+	p.Title = spec.Title
+	p.Own, p.Named = a.namesIn(p.YAML, spec)
+	return p, src, true
+}
+
+// ownRule is a rule of this machine's own as written, or it answers why
+// there is none to give away.
+func (a *API) ownRule(w http.ResponseWriter, id string) (string, bool) {
+	text, err := rulesource.OwnRule(a.Edge.Engine.Rules().Files, id)
+	if err != nil {
+		code := http.StatusConflict
+		if errors.Is(err, rulesource.ErrNotOwn) {
+			code = http.StatusNotFound
+		}
+		writeErr(w, code, err.Error())
+	}
+	return text, err == nil
+}
+
+// namesIn is what of this tempeh a rule about to leave it names, and the
+// other hosts and addresses in it.
+func (a *API) namesIn(text string, spec policy.Spec) (own, named []string) {
+	names := a.ownNames()
 	// In its text, and in what that reads as: YAML has escapes of its own.
 	read, _ := json.Marshal(spec)
-	p.Own = append([]string{}, own.In(p.YAML+"\n"+spec.When+"\n"+string(read))...)
-	p.Title = spec.Title
-	p.Named = slices.DeleteFunc(rulesource.Named(spec.When), func(n string) bool { return len(own.In(n)) > 0 })
-	return p, src, true
+	own = append([]string{}, names.In(text+"\n"+spec.When+"\n"+string(read))...)
+	named = slices.DeleteFunc(rulesource.Named(spec.When), func(n string) bool { return len(names.In(n)) > 0 })
+	return own, named
+}
+
+// RuleContribution is a rule of this tempeh as a file for the community.
+// tempeh sends it nowhere: whoever opens its address, at GitHub, does.
+type RuleContribution struct {
+	Rule string `json:"rule"`
+	rulesource.Contributed
+	// Own is what of this tempeh it names, and Why it would not be taken:
+	// with either there is no address.
+	Own   []string `json:"own"`
+	Named []string `json:"named"`
+	Why   string   `json:"why,omitempty"`
+}
+
+// tempehsPacks are tempeh's own packs that run here, off the disk or
+// subscribed to.
+func (a *API) tempehsPacks() []rulesource.Pack {
+	out := rulesource.ImagePacks(a.Edge.Engine.Rules().Files)
+	cfg := a.Config()
+	for _, src := range cfg.RuleSources.Sources {
+		if st, err := rulesource.ReadState(cfg.RuleSourcesDir(), src.Name); err == nil && st != nil {
+			out = append(out, st.OwnPacks(src)...)
+		}
+	}
+	return out
+}
+
+func (a *API) contributeRule(w http.ResponseWriter, r *http.Request) {
+	c := RuleContribution{Rule: r.PathValue("id")}
+	text, ok := a.ownRule(w, c.Rule)
+	if !ok {
+		return
+	}
+	var err error
+	if c.Contributed, err = rulesource.Contribution(text); err != nil {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	spec, _ := rulesource.Spec(text)
+	c.Own, _ = a.namesIn(c.YAML, spec)
+	names := a.ownNames()
+	c.Named = slices.DeleteFunc(rulesource.Told(c.YAML, spec), func(n string) bool { return len(names.In(n)) > 0 })
+	pack := c.Pack()
+	problems, _ := rulesource.CheckCommunity([]rulesource.Pack{pack}, a.tempehsPacks())
+	for i, p := range problems {
+		problems[i] = strings.TrimPrefix(p, pack.Name+": ")
+	}
+	if !pack.Told() { // its first comment is the rule's description
+		problems = []string{"give it a description first: a sentence or two on what it finds"}
+	}
+	if c.Why = strings.Join(problems, "; "); c.Why != "" || len(c.Own) > 0 {
+		c.URL = ""
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, c)
 }
 
 func (a *API) previewRuleSend(w http.ResponseWriter, r *http.Request) {

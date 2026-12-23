@@ -7193,33 +7193,38 @@
   // runs in shadow beside it until someone takes it (internal/rulesource).
   const NEXT = "@next";
   let joined = new Set(); // the names of the sources there are
-  // The hubs among them, and the rules of this tempeh's own that can go to one.
+  // The hubs among them, and the rules of this tempeh's own that can go to
+  // one, or to the community.
   const sending = { hubs: [], ids: new Set(), rule: "", hash: "", asked: 0 };
   function noteHubs(rep) {
     sending.hubs = (rep.sources || []).filter((s) => s.hub && s.release).map((s) => s.name);
-    sending.ids = new Set(sending.hubs.length ? rep.sendable || [] : []);
+    sending.ids = new Set(rep.sendable || []);
   }
 
   // A rule as written, wrapped: nothing of it hides past the right edge.
   const rulePre = (yaml) => el("pre", { class: "route-yaml route-yaml--wrap", translate: "no" }, yaml.trimEnd().split("\n").map((l) => clean(l) + "\n"));
 
   // What would go to the hub, as the server reads it now. Sent is only the
-  // text that was on the screen: its hash goes along.
+  // text that was on the screen: its hash goes along. The community is the
+  // choice without a value: no hub is named so.
   function sendRule(r) {
     sending.rule = r.id;
-    $("send-hub").replaceChildren(...sending.hubs.map((h) => el("option", { value: h }, clean(h))));
-    $("send-hub-field").hidden = sending.hubs.length < 2;
+    $("send-hub").replaceChildren(...sending.hubs.map((h) => el("option", { value: h }, clean(h))), el("option", { value: "" }, tr("everyone, through GitHub")));
+    $("send-hub-field").hidden = !sending.hubs.length;
     $("send-note").value = "";
     $("send-what").replaceChildren();
+    showSending(); // which fields there are, before the first one takes the focus
     $("send-dialog").showModal();
-    showSending();
   }
 
   async function showSending() {
     const hub = $("send-hub").value, id = sending.rule, asked = ++sending.asked;
     sending.hash = "";
     $("send-go").disabled = true;
+    $("send-go").hidden = $("send-note-field").hidden = !hub;
+    $("send-open").hidden = true;
     $("send-error").textContent = "";
+    if (!hub) return showContribution(id, asked);
     let p;
     try {
       p = await api("api/rule-sources/" + encodeURIComponent(hub) + "/send/" + encodeURIComponent(id));
@@ -7240,6 +7245,37 @@
     if (p.own.length || p.why) return;
     sending.hash = p.hash;
     $("send-go").disabled = false;
+  }
+
+  // The rule as a file for the community. This page sends nothing: the link
+  // takes the file along to GitHub, where it becomes a pull request.
+  async function showContribution(id, asked) {
+    let p;
+    try {
+      p = await api("api/rules/" + encodeURIComponent(id) + "/contribution");
+    } catch (err) {
+      if (asked === sending.asked) $("send-error").textContent = clean(err.message);
+      return;
+    }
+    if (asked !== sending.asked) return;
+    const code = (s) => el("code", { translate: "no" }, clean(s));
+    const list = (names) => names.flatMap((n, i) => i ? [", ", code(n)] : [code(n)]);
+    const good = !p.own.length && !p.why;
+    $("send-what").replaceChildren(...[
+      el("p", {}, tr("The community's rules come by pull request: someone reads each before it is published. GitHub opens with this file, and you propose it there with your account. tempeh sends nothing. Everyone can read it, and that you wrote it.")),
+      el("p", { class: "meta" }, code(p.file), " ", copyButton(p.yaml)),
+      rulePre(p.yaml),
+      p.own.length ? el("p", { class: "explain__flag" }, tr("It is not for everyone: it names what is this tempeh's own."), " ", list(p.own)) : null,
+      p.named.length ? el("p", { class: "meta" }, tr("It names:"), " ", list(p.named)) : null,
+      p.why ? el("p", { class: "explain__flag" }, tr("It would not be taken:"), " ", clean(p.why)) : null,
+      good && !p.filled ? el("p", { class: "explain__flag" }, tr("It is too long to take along: copy it, and paste it at GitHub.")) : null,
+    ].filter(Boolean));
+    if (!good || !/^https:\/\/github\.com\//.test(p.url)) return;
+    const a = outLink(p.url, tr("open GitHub"));
+    a.className = "btn link--out";
+    a.replaceChildren(el("span", {}, [...a.childNodes])); // a button's own parts lose the space between them
+    $("send-open").replaceChildren(a);
+    $("send-open").hidden = false;
   }
 
   $("send-hub").addEventListener("change", showSending);
@@ -7271,7 +7307,8 @@
     $("sources-note").textContent = rep.writes ? "" : tr("tempeh.yaml is not written here ({why}): change rule_sources.sources there and reload.", { why: clean(rep.why || "") });
     $("sources-meta").textContent = !list.length ? "" : rep.every ? tr("looked at every {time}", { time: shortDuration(rep.every) }) : tr("looked at only when asked");
     const at = (s) => "api/rule-sources/" + encodeURIComponent(s.name);
-    const title = (s) => s.preset || s.title ? tr("tempeh's own rules") : clean(s.name);
+    const community = (s) => (s.preset || (s.title ? s.name : "")) === "community";
+    const title = (s) => community(s) ? tr("rules from the community") : s.preset || s.title ? tr("tempeh's own rules") : clean(s.name);
     const set = (s, change, done) => doing(() => write("PUT", at(s), JSON.stringify({ packs: s.packs || [], trust: s.trust, ...change })), done);
     const state = (s) => s.error ? mark(s.release ? "warn" : "bad", s.release ? tr("stale") : tr("failed")) : s.release ? mark("ok", tr("on")) : mark("off", tr("not fetched yet"));
 
@@ -7286,12 +7323,14 @@
             return;
           }
           set(s, { packs: names.length === s.offers.length ? [] : names }, ev.target.checked ? tr("Took the pack {pack}.", { pack: clean(p.name) }) : tr("Left out the pack {pack}.", { pack: clean(p.name) }));
-        } }), el("span", {}, el("span", { translate: "no" }, clean(p.name)), " ", el("span", { class: "meta" }, fmt(p.rules))))));
-    const trust = (s) => el("label", { class: "field source-trust" }, el("span", { class: "field__label" }, tr("its rules")),
+        } }), el("span", {}, el("span", { translate: "no" }, clean(p.name)), " ", el("span", { class: "meta" }, fmt(p.rules)),
+          // What the publisher says it is for; tempeh's own are in its docs.
+          p.about && (!s.preset || community(s)) ? el("span", { class: "meta pack-about", translate: "no" }, clean(p.about)) : null))));
+    const trust = (s) => community(s) ? null : el("label", { class: "field source-trust" }, el("span", { class: "field__label" }, tr("its rules")),
       el("select", { class: "select", disabled: !may, onchange: (ev) => set(s, { trust: ev.target.value }, tr("Saved.")) },
         el("option", { value: "review", selected: s.trust !== "full" }, tr("start in shadow, changes wait for you")),
         el("option", { value: "full", selected: s.trust === "full" }, tr("run as published, at once"))));
-    const more = (s) => el("details", { class: "route-more" }, el("summary", {}, tr("packs and trust")),
+    const more = (s) => community(s) && !s.offers.length ? null : el("details", { class: "route-more" }, el("summary", {}, community(s) ? tr("packs") : tr("packs and trust")),
       el("div", { class: "source-set" }, s.offers.length ? packs(s) : null, trust(s)));
     const refused = (s) => (s.refused || []).length ? el("details", { class: "route-more" },
       el("summary", {}, s.refused.length === 1 ? tr("{n} rule not taken", { n: fmt(1) }) : tr("{n} rules not taken", { n: fmt(s.refused.length) })),
@@ -7563,7 +7602,7 @@
     const remove = (r) => {
       if (!allowed.admin) return null;
       const kind = ruling.added.has(r.id) ? "policies" : ruling.uploaded.has(r.id) ? "sigma" : "";
-      const send = sending.ids.has(r.id) ? el("button", { type: "button", class: "link", title: tr("Send this rule to the hub"), onclick: () => sendRule(r) }, tr("send")) : null;
+      const send = sending.ids.has(r.id) ? el("button", { type: "button", class: "link", title: tr("Pass this rule on"), onclick: () => sendRule(r) }, tr("pass on")) : null;
       if (!kind) return send ? el("span", { class: "acts" }, send) : null;
       const path = "api/" + kind + "/" + encodeURIComponent(r.id);
       return el("span", { class: "acts" },

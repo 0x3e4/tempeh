@@ -6,13 +6,15 @@ tempeh check     -config tempeh.yaml          validate config, policies, Sigma
 tempeh simulate  -events data/events.jsonl [-policies new.yaml] [-sigma dir]
 tempeh sigma     sync | lint <paths>
 tempeh rules     keygen -o KEYFILE | sign -key KEYFILE -name NAME -o release.json <files> | verify -key KEY FILE   publish rules others can subscribe to
+                 check [-own policies] <files>   check packs before a pull request for the community
 tempeh geoip     sync [-dest /data/dbip-country-lite.mmdb] [-url URL]   country database for client.country
 tempeh enforce   -ports 80,443 [-url url,...] [-token-file] [-never cidr,...] [-dry-run]   kernel blocking (CAP_NET_ADMIN)
 tempeh health                                  exit 0 if the admin API answers (for HEALTHCHECK)
 tempeh version
 tempeh ctl       status | stats [-window 1h] | rules [-hits] | rule <id> -mode enforce|shadow|off|default | except <id> -when CEL [-note] [-test|-rm]
                  reload (also the GeoIP database) | logs test | sigma ls|test [-since 24h]|add|rm|sync | events [-action block|tarpit|challenge|shadow] [-ip IP|CIDR] [-api NAME [-op OP|unknown]] [-backend NAME|-] [-rule] [-category] [-status 4xx] [-mcp] [-bot -verified yes|no|unverifiable] [-q text] [-older]
-                 rule-sources [add tempeh | add <name> -url URL -key KEY [-packs a,b] [-trust full] | add <name> -join CODE | rejoin <name> CODE | rm|sync <name> | diff|take|keep <rule-id> | send <name> <rule-id> [-note] [-yes]]
+                 rule-sources [add tempeh|community | add <name> -url URL -key KEY [-packs a,b] [-trust full] | add <name> -join CODE | rejoin <name> CODE | rm|sync <name> | diff|take|keep <rule-id> | send <name> <rule-id> [-note] [-yes]]
+                 contribute <rule-id>   a rule of yours as a file for the community; sends nothing
                  rule-hub [on -host HOST [-packs a,b] [-inbox] | off | add|rm <node> | show|take|reject <id> [-mode] [-yes] [-note]]
                  edge-push [sync]
                  why <request-id> | client <ip> | forgive <ip> | allow <ip> | swarms [-host] | attacks [-host] [-kind] [-all] [<id>] | openapi [<api> [-draft]] | bans | ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason] | unban <id>

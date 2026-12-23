@@ -2860,8 +2860,6 @@ self.tempehText = {
   "Paste this on {node}, under Rules, subscribe to another source. It is not shown again, and whoever has it reads the rules.": "请在 {node} 上的“规则”下的“订阅其他来源”中粘贴。它不会再次显示，持有它的人可以读取规则。",
   "Made a connection code for {node}.": "已为 {node} 生成连接码。",
   "a source of subscribed rules brought new or changed ones, or a change, or a rule another of your tempehs sent, waits for you": "订阅的规则来源带来了新的或更改的规则，或有更改、或您的另一个 tempeh 发来的规则等待您确认",
-  "Send this rule to the hub": "将此规则发送到中心",
-  "hub": "中心",
   "a note for whoever decides on it": "给决定者的备注",
   "This goes to {url}, with your note and the token of this tempeh. Nothing else does. It runs nowhere else until someone takes it there.": "以下内容将发送到 {url}，附带您的备注和此 tempeh 的令牌，别无其他。在那边有人采纳之前，它不会在其他地方运行。",
   "It is not sent: it names what is this tempeh's own.": "不会发送：其中提到了此 tempeh 自身的信息。",
@@ -2890,5 +2888,14 @@ self.tempehText = {
   "It takes the place of the one here, which is in {mode}.": "它将取代此处模式为 {mode} 的那条。",
   "It takes the place of the one here, which does not load.": "它将取代此处无法加载的那条。",
   "Taken, it runs here only: the pack added is not shared.": "采纳后仅在此运行：规则包 added 未共享。",
-  "Its note: {note}": "备注：{note}"
+  "Its note: {note}": "备注：{note}",
+  "Pass this rule on": "分享此规则",
+  "pass on": "分享",
+  "everyone, through GitHub": "所有人（通过 GitHub）",
+  "open GitHub": "打开 GitHub",
+  "rules from the community": "社区规则",
+  "The community's rules come by pull request: someone reads each before it is published. GitHub opens with this file, and you propose it there with your account. tempeh sends nothing. Everyone can read it, and that you wrote it.": "社区规则通过拉取请求提交：每条规则发布前都有人审阅。GitHub 会打开并带上此文件，由你用自己的账号在那里提交。tempeh 不发送任何内容。所有人都能看到它，也能看到是你写的。",
+  "It is not for everyone: it names what is this tempeh's own.": "它不适合公开：其中提到了此 tempeh 自己的内容。",
+  "It would not be taken:": "它不会被接受：",
+  "It is too long to take along: copy it, and paste it at GitHub.": "内容太长，无法直接带过去：请复制后粘贴到 GitHub。"
 };

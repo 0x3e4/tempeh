@@ -17,6 +17,7 @@ import (
 
 const ruleSourcesUsage = `usage: tempeh ctl rule-sources                              what is subscribed to, and the changes that wait
        tempeh ctl rule-sources add tempeh [-packs a,b] [-trust full]
+       tempeh ctl rule-sources add community [-packs a,b]   rules others contributed
        tempeh ctl rule-sources add NAME -url URL -key KEY [-packs a,b] [-trust full]
        tempeh ctl rule-sources add NAME -join CODE [-packs a,b] [-trust full]
                                                             the rules of another tempeh of yours (rule-hub); -: the code comes on stdin
@@ -152,6 +153,34 @@ func (c *ctl) ruleSources(args []string) error {
 	return nil
 }
 
+// contribute shows a rule as a file for the community. tempeh sends it
+// nowhere: the person opens the address, or copies the file.
+func (c *ctl) contribute(args []string) error {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return errors.New("usage: tempeh ctl contribute <rule-id>")
+	}
+	var p api.RuleContribution
+	if err := c.do("GET", "/v1/rules/"+url.PathEscape(args[0])+"/contribution", nil, &p); err != nil || c.json {
+		return err
+	}
+	fmt.Printf("rules/community/%s:\n\n%s\n", clean(p.File), clean2(p.YAML))
+	if len(p.Named) > 0 {
+		fmt.Println("it names:", clean(strings.Join(p.Named, ", ")))
+	}
+	switch {
+	case len(p.Own) > 0:
+		return fmt.Errorf("not for everyone: the rule names what is this tempeh's own (%s)", clean(strings.Join(p.Own, ", ")))
+	case p.Why != "":
+		return fmt.Errorf("it would not be taken: %s", clean(p.Why))
+	}
+	fmt.Println("nothing was sent. Everyone can read what you put there. To open it as a pull request of yours:")
+	if !p.Filled {
+		fmt.Println("(the rule is too long for the address: paste the file)")
+	}
+	fmt.Println(clean(p.URL))
+	return nil
+}
+
 // joinCode is a connection code as given, or from stdin for -: there it is
 // in no shell's history and no list of processes.
 func joinCode(s string) (string, error) {
@@ -196,7 +225,7 @@ func releaseText(n int64) string {
 
 func printRuleSources(rep *api.RuleSources) {
 	if len(rep.Sources) == 0 {
-		fmt.Println("no rule sources; `tempeh ctl rule-sources add tempeh` subscribes to tempeh's own rules")
+		fmt.Println("no rule sources; `tempeh ctl rule-sources add tempeh` subscribes to tempeh's own rules, `add community` to those others contributed")
 		return
 	}
 	w := table()

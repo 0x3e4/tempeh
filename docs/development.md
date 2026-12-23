@@ -29,6 +29,31 @@ get, from the main branch. After a change in `policies/`, whoever holds the
 signing key runs `scripts/sign-rules.sh KEYFILE` and commits the file; until
 then the change comes with the next image only.
 
+`rules/community.json` holds the [community's](subscribing-to-rules.md#rules-from-the-community)
+packs, signed by the same script. A signature vouches for every rule in it,
+so for a pull request:
+
+1. Fetch it, and read what you fetched, not the page at GitHub: it may
+   have changed since.
+
+   ```sh
+   git fetch https://github.com/0x3e4/tempeh pull/N/head
+   git diff --stat main...FETCH_HEAD     # nothing but rules/community/*.yaml
+   git diff main...FETCH_HEAD
+   ```
+
+   Stop at any other file. The next steps run what is in the tree, with
+   the signing key at hand.
+2. Read each changed line, comments too. Ask what an ordinary request
+   would have to look like to match, and try one: `tempeh simulate`, or the
+   rule tester on the dashboard.
+3. `git cherry-pick main..FETCH_HEAD`: the commits keep their author.
+4. Sign, commit `rules/community.json`, and push. The script checks the
+   packs first, as the pull request did.
+
+The check on GitHub (`.github/workflows/community-rules.yml`) uses the
+checker of the main branch, has no secret and signs nothing.
+
 ## Dashboard texts
 
 The dashboard's texts are written in English, and each one is its own key

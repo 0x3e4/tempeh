@@ -212,6 +212,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/stats", read(a.stats))
 	mux.HandleFunc("GET /v1/rules", read(a.rules))
 	mux.HandleFunc("GET /v1/rules/{id}/source", read(a.ruleSource))
+	mux.HandleFunc("GET /v1/rules/{id}/contribution", read(a.contributeRule))
 	mux.HandleFunc("POST /v1/rules/{id}/exceptions/test", read(a.testException))
 	mux.HandleFunc("PATCH /v1/rules/{id}", op(a.setRuleMode))
 	mux.HandleFunc("POST /v1/rules/{id}/exceptions", op(a.addException))

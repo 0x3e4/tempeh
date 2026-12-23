@@ -23,7 +23,8 @@ const rulesUsage = `usage:
   tempeh rules keygen -o KEYFILE                     make a signing key, print its public half
   tempeh rules sign -key KEYFILE -name NAME [-key OLDKEY] [-known FILE] -o release.json FILES...
                                                      publish policy files as one signed file
-  tempeh rules verify -key ed25519:... FILE          check a published file and list what is in it`
+  tempeh rules verify -key ed25519:... FILE          check a published file and list what is in it
+  tempeh rules check [-own DIR] FILES...             check packs before a pull request for the community`
 
 // cmdRules publishes policy rules for others to subscribe to
 // (rule_sources).
@@ -38,6 +39,8 @@ func cmdRules(args []string) error {
 		return rulesSign(args[1:])
 	case "verify":
 		return rulesVerify(args[1:])
+	case "check":
+		return rulesCheck(args[1:])
 	}
 	return errors.New(rulesUsage)
 }
@@ -120,13 +123,9 @@ func rulesSign(args []string) error {
 	if len(errs) > 0 {
 		return fmt.Errorf("not signed: %w", errors.Join(errs...))
 	}
-	var packs []rulesource.Pack
-	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			return err
-		}
-		packs = append(packs, rulesource.Pack{Name: strings.TrimSuffix(filepath.Base(f), filepath.Ext(f)), YAML: string(data)})
+	packs, err := readPacks(files)
+	if err != nil {
+		return err
 	}
 	rel := rulesource.NewRelease(*name, version, packs, lines, prev, time.Now())
 	if prev != nil && rel.Same(prev) {
@@ -145,6 +144,103 @@ func rulesSign(args []string) error {
 	}
 	fmt.Printf("wrote release %d of %s to %s\n", rel.Sequence, rel.Name, *out)
 	return printRelease(rel)
+}
+
+func readPacks(files []string) ([]rulesource.Pack, error) {
+	var packs []rulesource.Pack
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		packs = append(packs, rulesource.Pack{Name: strings.TrimSuffix(filepath.Base(f), filepath.Ext(f)), YAML: string(data)})
+	}
+	return packs, nil
+}
+
+// strayFiles are what does not belong among packs. A link would publish
+// what it points to on the machine that signs.
+func strayFiles(paths []string) (out []string, err error) {
+	for _, p := range paths {
+		err := filepath.WalkDir(p, func(path string, d os.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return err
+			case path == p && d.IsDir():
+			case d.IsDir():
+				out = append(out, path+": packs are files, not directories")
+				return filepath.SkipDir
+			case !d.Type().IsRegular():
+				out = append(out, path+": not a regular file")
+			case filepath.Ext(path) != ".yaml":
+				out = append(out, path+": only packs belong here, as .yaml files")
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// rulesCheck is what a pack must pass to be published for everyone: run by
+// whoever contributes one, on their pull request, and before signing.
+func rulesCheck(args []string) error {
+	fs := flag.NewFlagSet("rules check", flag.ExitOnError)
+	own := fs.String("own", "", "tempeh's own rules (policies/), to find those that would count twice")
+	fs.Parse(args)
+	if fs.NArg() == 0 {
+		return errors.New(rulesUsage)
+	}
+	files, errs := policy.Expand(fs.Args())
+	strays, err := strayFiles(fs.Args())
+	if err != nil {
+		return err
+	}
+	var ownFiles []string
+	if *own != "" {
+		var more []error
+		ownFiles, more = policy.Expand([]string{*own})
+		errs = append(errs, more...)
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	// Before anything is read: a link may lead anywhere.
+	if len(strays) > 0 {
+		return inOrder(strays)
+	}
+	packs, err := readPacks(files)
+	if err != nil {
+		return err
+	}
+	if len(packs) == 0 {
+		return errors.New("no packs there: a pack is a .yaml file")
+	}
+	ownPacks, err := readPacks(ownFiles)
+	if err != nil {
+		return err
+	}
+	problems, notes := rulesource.CheckCommunity(packs, ownPacks)
+	for _, n := range notes {
+		fmt.Println("look at", clean(n))
+	}
+	if err := inOrder(problems); err != nil {
+		return err
+	}
+	fmt.Printf("%d packs, all in order\n", len(packs))
+	return nil
+}
+
+func inOrder(problems []string) error {
+	for _, p := range problems {
+		fmt.Println("wrong  ", clean(p))
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%d to put right", len(problems))
+	}
+	return nil
 }
 
 func rulesVerify(args []string) error {

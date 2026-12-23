@@ -1,0 +1,40 @@
+# Checks the packs of a pull request. It runs with no secret and can only
+# read. The checker and tempeh's own rules are those of the branch the pull
+# request is for, so a pull request cannot change what judges it. It signs
+# nothing: that is done by hand after the review (scripts/sign-rules.sh).
+name: Community rules
+
+on:
+  pull_request: # never pull_request_target, which has secrets
+    paths: ["rules/community/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-rules-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.server_url == 'https://github.com' # not on a mirror elsewhere
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: The checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: The pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: change
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: base/go.mod
+          cache: false
+      - run: go run ./cmd/tempeh rules check -own policies ../change/rules/community
+        working-directory: base

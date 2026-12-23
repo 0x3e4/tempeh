@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [Rules from the community](docs/subscribing-to-rules.md#rules-from-the-community) (`rule_sources: {sources: [{preset: community}]}`, off by default): rules others contributed by pull request, each read by a person and signed. They run as `community.<id>`, always start in shadow, and can neither let requests through nor lower the score or ask for a report; `trust: full` is refused. The first pack is for WordPress.
+- *pass on* beside a rule of your own shows it as a finished file for the community and opens GitHub with it. tempeh sends nothing itself, and a rule that names something of yours gets no such button. Also `tempeh ctl contribute` and `GET /v1/rules/{id}/contribution`.
+- `tempeh rules check` checks packs before a pull request, as the check on GitHub does. See [CONTRIBUTING.md](CONTRIBUTING.md).
+- The packs of a subscribed source say what they are for, in their publisher's words.
+
+### Changed
+
+- *send* beside a rule is now *pass on*. The rules that can be passed on (`sendable` in `GET /v1/rule-sources`) are listed without a hub too.
+- A rule with a `//` comment in its condition is not sent to a hub, and not taken there: YAML can fold the lines after it into the comment, so the rule would do something else than it shows.
+
 ## [0.53.0] - 2026-12-22
 
 ### Added

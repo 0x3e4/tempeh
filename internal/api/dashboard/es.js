@@ -2860,8 +2860,6 @@ self.tempehText = {
   "Paste this on {node}, under Rules, subscribe to another source. It is not shown again, and whoever has it reads the rules.": "Pega esto en {node}, en Reglas, «suscribirse a otra fuente». No se vuelve a mostrar, y quien lo tenga puede leer las reglas.",
   "Made a connection code for {node}.": "Código de conexión creado para {node}.",
   "a source of subscribed rules brought new or changed ones, or a change, or a rule another of your tempehs sent, waits for you": "una fuente de reglas suscritas trajo reglas nuevas o cambiadas, o te espera un cambio o una regla enviada por otro de tus tempehs",
-  "Send this rule to the hub": "Enviar esta regla al hub",
-  "hub": "hub",
   "a note for whoever decides on it": "una nota para quien decida",
   "This goes to {url}, with your note and the token of this tempeh. Nothing else does. It runs nowhere else until someone takes it there.": "Esto va a {url}, con tu nota y el token de este tempeh, y nada más. No se ejecuta en ningún otro sitio hasta que alguien la acepte allí.",
   "It is not sent: it names what is this tempeh's own.": "No se envía: nombra algo propio de este tempeh.",
@@ -2890,5 +2888,14 @@ self.tempehText = {
   "It takes the place of the one here, which is in {mode}.": "Sustituye a la de aquí (modo: {mode}).",
   "It takes the place of the one here, which does not load.": "Sustituye a la de aquí, que no se carga.",
   "Taken, it runs here only: the pack added is not shared.": "Aceptada, solo se ejecuta aquí: el paquete added no se comparte.",
-  "Its note: {note}": "Su nota: {note}"
+  "Its note: {note}": "Su nota: {note}",
+  "Pass this rule on": "Pasar esta regla a otros",
+  "pass on": "pasar a otros",
+  "everyone, through GitHub": "todos, a través de GitHub",
+  "open GitHub": "abrir GitHub",
+  "rules from the community": "reglas de la comunidad",
+  "The community's rules come by pull request: someone reads each before it is published. GitHub opens with this file, and you propose it there with your account. tempeh sends nothing. Everyone can read it, and that you wrote it.": "Las reglas de la comunidad llegan por pull request: alguien lee cada una antes de publicarla. GitHub se abre con este archivo y tú lo propones allí con tu cuenta. tempeh no envía nada. Todos pueden leerla y ver que es tuya.",
+  "It is not for everyone: it names what is this tempeh's own.": "No es para todos: nombra algo propio de este tempeh.",
+  "It would not be taken:": "No se aceptaría:",
+  "It is too long to take along: copy it, and paste it at GitHub.": "Es demasiado larga para llevarla: cópiala y pégala en GitHub."
 };

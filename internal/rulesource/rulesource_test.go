@@ -398,6 +398,13 @@ func TestPresetStandsInForTheImage(t *testing.T) {
 			t.Errorf("%s: a copy: %v", f, !want)
 		}
 	}
+	// And its packs are known, for whoever compares a rule with tempeh's own.
+	if p := st.OwnPacks(src); len(p) != 1 || p[0].Name != "a" {
+		t.Errorf("own packs: %+v", p)
+	}
+	if p := st.OwnPacks(Source{Name: "tempeh"}); p != nil {
+		t.Errorf("someone else's packs taken for tempeh's own: %+v", p)
+	}
 	// Only for the packs planned: a pack ticked since is the image's until
 	// the plan covers it.
 	st.Packs = nil

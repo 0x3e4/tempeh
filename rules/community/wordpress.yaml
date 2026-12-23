@@ -1,0 +1,46 @@
+# For sites that run WordPress: requests that collect its login names, and
+# scripts started from its uploads.
+#
+# tempeh's own rule wordpress-probe counts every request to wp-admin and
+# wp-login.php, so turn it off where WordPress runs.
+
+rules:
+  - id: wordpress-author-scan
+    tags: [recon]
+    title: WordPress login names guessed by number (?author=1)
+    # WordPress answers /?author=1 with a redirect to /author/<login name>/.
+    # Scanners count up from 1 before they try passwords. Themes link to
+    # /author/<name>/ and the admin area to edit.php?author=1, which is
+    # another path. With permalinks set to Plain, themes do link to
+    # /?author=1: leave this one off there. Only for WordPress at the top
+    # of the site. Someone signed in is left alone; the cookie's name is
+    # all that is looked at, so who knows this rule can get past it.
+    when: >
+      req.path_normalized in ["/", "/index.php", "/index.php/"]
+      && req.query_decoded.matches('(^|&)author=[0-9]+(&|$)')
+      && !("cookie" in req.headers && req.headers["cookie"].contains("wordpress_logged_in_"))
+    score: 30
+
+  - id: wordpress-users-listed
+    tags: [recon]
+    title: WordPress users read from its REST API
+    # /wp-json/wp/v2/users names everyone who published something. The
+    # editor asks for it too, signed in, and apps do with a password of
+    # their own (Authorization). Neither is checked here, only that it is
+    # there. A site whose own pages show authors through the REST API needs
+    # an exception. WordPress reads its routes in any case, and PHP takes
+    # rest.route for rest_route.
+    when: >
+      (req.path_normalized.matches('(?i)/wp-json/wp/v2/users(/|$)')
+        || req.query_decoded.matches('(?i)(^|&)rest[^a-z0-9&=]route=/+wp/v2/users(/|&|$)'))
+      && !("cookie" in req.headers && req.headers["cookie"].contains("wordpress_logged_in_"))
+      && !("authorization" in req.headers)
+    score: 30
+
+  - id: wordpress-upload-run
+    tags: [exploit]
+    title: A script run from WordPress uploads
+    # Uploads are pictures and documents. A PHP file there was put there
+    # through a hole in a plugin, and this request starts it.
+    when: req.path_normalized.matches('(?i)/wp-content/uploads/.*[.](php[0-9]*|pht|phtml|phar)(/|$)')
+    action: block

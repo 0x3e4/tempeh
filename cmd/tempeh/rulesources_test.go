@@ -258,6 +258,43 @@ func TestRuleSourceFailuresKeepTheRules(t *testing.T) {
 	}
 }
 
+func TestCheckPacks(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := "# A pack for the test.\nrules:\n  - {id: a-rule, title: A, when: 'req.path == \"/1\"', action: block}\n"
+	if err := cmdRules([]string{"check", dir}); err == nil {
+		t.Error("an empty directory is in order")
+	}
+	if err := cmdRules([]string{"check", filepath.Join(dir, "missing.yaml")}); err == nil {
+		t.Error("a file that is not there is in order")
+	}
+	write("shop.yaml", rule)
+	if err := cmdRules([]string{"check", "-own", "../../policies", dir}); err != nil {
+		t.Error(err)
+	}
+	write("notes.txt", "x")
+	os.MkdirAll(filepath.Join(dir, "more"), 0o755)
+	write("more/shop2.yaml", "# A pack nobody would see.\nrules:\n  - {id: b-rule, title: B, when: 'req.path == \"/2\"', action: block}\n")
+	want := "2 to put right"
+	if os.Symlink(filepath.Join(dir, "shop.yaml"), filepath.Join(dir, "link.yaml")) == nil {
+		want = "3 to put right"
+	}
+	if err := cmdRules([]string{"check", dir}); err == nil || err.Error() != want {
+		t.Errorf("what does not belong there: %v, not %s", err, want)
+	}
+	for _, f := range []string{"notes.txt", "more", "link.yaml"} {
+		os.RemoveAll(filepath.Join(dir, f))
+	}
+	write("twin.yaml", rule)
+	if err := cmdRules([]string{"check", dir}); err == nil || !strings.Contains(err.Error(), "1 to put right") {
+		t.Errorf("an id in two packs: %v", err)
+	}
+}
+
 func TestPublish(t *testing.T) {
 	dir := t.TempDir()
 	at := func(n string) string { return filepath.Join(dir, n) }

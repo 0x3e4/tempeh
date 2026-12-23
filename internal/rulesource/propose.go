@@ -183,6 +183,10 @@ func ReadProposal(text string) (policy.Spec, error) {
 			return none, fmt.Errorf("the %w: write its mode without a YAML anchor", err)
 		}
 	}
+	if commented(spec.When) || spec.Rate != nil && commented(spec.Rate.By) {
+		return none, errors.New("its condition has a // comment, and YAML may fold the lines after it into the comment: " +
+			"write it as a YAML comment (#) above the condition")
+	}
 	if policy.Deeper(spec, maxDepth) {
 		return none, fmt.Errorf("the rule nests deeper than %d levels: split it, or write it flatter", maxDepth)
 	}
@@ -190,6 +194,34 @@ func ReadProposal(text string) (policy.Spec, error) {
 		return none, fmt.Errorf("the rule does not load here: %w", err)
 	}
 	return spec, nil
+}
+
+// commented reports whether a CEL expression has a comment. Whoever reads a
+// rule sees its lines; where YAML folds them into one, the comment takes the
+// rest of the condition with it.
+func commented(expr string) bool {
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if c == '/' && strings.HasPrefix(expr[i:], "//") {
+			return true
+		}
+		if c != '"' && c != '\'' {
+			continue
+		}
+		// A string, to its end: in a raw one (r"...") \ is a character.
+		raw := i > 0 && (expr[i-1] == 'r' || expr[i-1] == 'R')
+		end := string(c)
+		if triple := strings.Repeat(end, 3); strings.HasPrefix(expr[i:], triple) {
+			end = triple
+		}
+		for i += len(end); i < len(expr) && !strings.HasPrefix(expr[i:], end); i++ {
+			if expr[i] == '\\' && !raw {
+				i++
+			}
+		}
+		i += len(end) - 1
+	}
+	return false
 }
 
 // maxDepth bounds how deep a rule sent nests: what checking it costs grows
