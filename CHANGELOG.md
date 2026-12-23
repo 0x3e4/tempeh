@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-23
+
 ### Added
 
 - [Rules from the community](docs/subscribing-to-rules.md#rules-from-the-community) (`rule_sources: {sources: [{preset: community}]}`, off by default): rules others contributed by pull request, each read by a person and signed. They run as `community.<id>`, always start in shadow, and can neither let requests through nor lower the score or ask for a report; `trust: full` is refused. The first pack is for WordPress.
@@ -3783,7 +3785,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.53.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.54.0...HEAD
+[0.54.0]: https://github.com/0x3e4/tempeh/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/0x3e4/tempeh/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/0x3e4/tempeh/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/0x3e4/tempeh/compare/v0.50.1...v0.51.0

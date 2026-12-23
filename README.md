@@ -12,8 +12,9 @@ tempeh sits between the internet and nginx, Caddy or Traefik. It recognises clie
 > **Not a payload filter.** tempeh judges who is asking and how they behave. SQL injection or a script in a form, JSON or query value is a sign that adds to the score once you enforce its rules, not something it filters; [the comparison](#how-tempeh-compares) names tools that are one.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.53.0-informational)
+![Version](https://img.shields.io/badge/version-0.54.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
+[![findings](https://img.shields.io/endpoint?url=https%3A%2F%2Fdemo.hecate.pw%2Fapi%2Fv1%2Fscans%2Ftargets%2Fhttps%253A%252F%252Fgithub.com%252F0x3e4%252Ftempeh%2Fshield)](https://demo.hecate.pw/scans/targets/https%3A%2F%2Fgithub.com%2F0x3e4%2Ftempeh)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![CEL](https://img.shields.io/badge/policies-CEL-4285F4?logo=google&logoColor=white)
 ![Sigma](https://img.shields.io/badge/detections-Sigma-4B32C3)
