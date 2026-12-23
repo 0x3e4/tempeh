@@ -102,6 +102,7 @@ type known struct {
 	entries []Listed             // this tempeh's
 	read    time.Time            // when it had read them
 	good    bool                 // it was read to its end and may be added to
+	whole   bool                 // it was read to its end
 	over    map[string]time.Time // the entries that are to go, by the CDN's id: since when
 	again   bool                 // it is to be read again whatever is planned
 	hold    time.Time            // but not before: the last look failed
@@ -562,7 +563,7 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		p.paced(start, 0)
 		return
 	}
-	kn.entries, kn.read, kn.again, kn.good = l.Entries, p.now(), false, c.Error == "" && err == nil
+	kn.entries, kn.read, kn.again, kn.good, kn.whole = l.Entries, p.now(), false, c.Error == "" && err == nil, err == nil
 	p.shown(kn, err == nil)
 	if t.keep {
 		listed := make(map[netip.Prefix]bool, len(l.Entries))
@@ -822,8 +823,18 @@ func (p *Pusher) add(ctx context.Context, t target, kn *known, on []Entry) bool 
 		kn.added, kn.again = prefixes, true
 		p.keeper.passed(p.now(), len(on), len(on))
 	}
+	if done { // until the list is read again, which tells their ids
+		for i := range entries {
+			entries[i].ID = unread(entries[i].Prefix)
+		}
+		kn.entries = append(slices.Clone(kn.entries), entries...)
+	}
+	p.age(p.options(), t, kn)
 	return done
 }
+
+// unread stands for the id of an entry tempeh added, until the list is read.
+func unread(x netip.Prefix) string { return "+" + x.String() }
 
 func notKept(err error) error {
 	return errors.New("which entries are tempeh's cannot be kept: " + err.Error())
@@ -933,6 +944,9 @@ func (p *Pusher) age(o *Options, t target, kn *known) {
 	over := make(map[string]time.Time, len(off))
 	for _, e := range off {
 		since, seen := kn.over[e.ID]
+		if !seen {
+			since, seen = kn.over[unread(e.Prefix)] // added since the last look
+		}
 		switch {
 		case seen:
 			since = notAfter(since, now) // set by a clock that was wrong
@@ -954,6 +968,10 @@ func (p *Pusher) age(o *Options, t target, kn *known) {
 		}
 	}
 	kn.over = over
+	if t.keep && kn.whole {
+		asked := setOf(kn.added)
+		p.knows(o, &c, kn.entries, func(e Entry) bool { return asked[e.Prefix] })
+	}
 	k.checks[t.List] = c
 }
 

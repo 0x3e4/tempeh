@@ -47,6 +47,10 @@ type Entry struct {
 	Ban    string       `json:"ban"` // its id
 	Source string       `json:"source"`
 	Until  time.Time    `json:"until,omitzero"` // zero: for good
+	// OnList is whether the CDN's list holds it, as it was last read and
+	// changed since; nil: that is not known, or the list is not kept. Report
+	// sets it.
+	OnList *bool `json:"on_list,omitempty"`
 
 	rank   int  // the best rank of the bans of these addresses
 	listed bool // Rules.Listed

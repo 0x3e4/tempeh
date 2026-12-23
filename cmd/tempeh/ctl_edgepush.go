@@ -204,6 +204,17 @@ var heldWhy = map[string]string{
 	edgepush.WhyFull:      "beyond edge_push.max_entries",
 }
 
+// onList says whether a ban for the list is on it; nil: that is not known.
+func onList(on *bool) string {
+	switch {
+	case on == nil:
+		return "not known"
+	case *on:
+		return "yes"
+	}
+	return "not yet"
+}
+
 func printEdgePush(rep *edgepush.Report) {
 	fmt.Println(edgePushLine(rep))
 	for _, l := range edgePushNotes(rep) {
@@ -212,13 +223,22 @@ func printEdgePush(rep *edgepush.Report) {
 	if len(rep.Entries) > 0 {
 		fmt.Println()
 		w := table()
-		fmt.Fprintln(w, "FOR THE LIST\tBAN\tMADE BY\tUNTIL")
+		there := rep.Mode == edgepush.ModeOn
+		head := "FOR THE LIST\tBAN\tMADE BY\tUNTIL"
+		if there {
+			head += "\tON IT"
+		}
+		fmt.Fprintln(w, head)
 		for _, e := range rep.Entries {
 			until := "lifted"
 			if !e.Until.IsZero() {
 				until = e.Until.Local().Format("2006-01-02 15:04")
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Prefix, clean(e.Ban), clean(e.Source), until)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s", e.Prefix, clean(e.Ban), clean(e.Source), until)
+			if there {
+				fmt.Fprint(w, "\t", onList(e.OnList))
+			}
+			fmt.Fprintln(w)
 		}
 		w.Flush()
 	}

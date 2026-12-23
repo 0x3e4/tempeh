@@ -60,6 +60,9 @@ curl -H "Authorization: Bearer $(cat cloudflare-lists)" \
 The token reaches every list of the account, as Cloudflare has none for a
 single one. tempeh refuses the Global API Key, which may do everything.
 
+With Cloudflare in front, [`./setup.sh`](behind-a-cdn.md#with-setupsh) asks
+for the ids and the token, and writes the settings above as a dry run.
+
 Then look:
 
 ```sh
@@ -156,6 +159,29 @@ Behind a Cloudflare Tunnel alone nobody else can name a visitor, so there is
 nothing to prove: leave `cloudflare` out of `trusted_proxies`. If a proxy of
 your own reads the visitor from Cloudflare's headers, tempeh cannot see that,
 and holds nothing back: set `sources: [manual]`.
+
+## On the dashboard
+
+The *Bans* page says under *at the CDN* where each ban stands:
+
+| | |
+| --- | --- |
+| on the list | Cloudflare has it, and refuses the address if a rule uses the list |
+| waiting | it is to go there: a new ban does in one or two minutes |
+| held back | it stays in tempeh, with [the reason](#what-is-handed-on) under it |
+| would be listed | in a dry run: `mode: on` would put it there |
+| not known | the list was not read yet, or Cloudflare has not said whether it took the ban |
+
+Above the bans stand the list's numbers and what does not go as it should, first
+of all people who are still refused though their ban is over. *System → Status*
+has the same in one row.
+
+When you lift a ban that is on the list, the page says that the CDN may refuse
+the address a while longer. While everyone is let in, the notice at the top names
+the list whose people still do not get through.
+
+In `GET /v1/edge-push` the same is `on_list` of each entry: `true`, `false`, or
+left out when it is not known.
 
 ## How the list is kept
 

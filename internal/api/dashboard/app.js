@@ -6734,7 +6734,7 @@
       t.classList.add("toast--out");
       setTimeout(() => t.remove(), still() ? 0 : 140);
     };
-    const wait = () => { clearTimeout(timer); timer = setTimeout(drop, failed ? 9000 : 5000); };
+    const wait = () => { clearTimeout(timer); timer = setTimeout(drop, failed || text.length > 100 ? 9000 : 5000); };
     const t = el("div", { class: "toast" + (failed ? " toast--failed" : ""), role: failed ? "alert" : null,
       onmouseenter: () => clearTimeout(timer), onmouseleave: wait },
     el("p", {}, text),
@@ -6888,7 +6888,10 @@
       return el("div", { key: b.host, class: "alarm__row" + (attack || holds ? " alarm__row--attack" : "") },
         el("p", {}, bypassLine(b) +
           (b.by ? ", " + tr("set by {who}", { who: clean(b.by) }) : "") + (b.reason ? ": " + clean(b.reason) : "") + ".",
-          holds ? roomLines(b.host) : null),
+          holds ? roomLines(b.host) : null,
+          // refused before they get here, whatever tempeh lets pass
+          attack || wait || b.host !== "*" ? null : edgeLists(state.edge).map((l) => el("span", { class: "alarm__sub" },
+            tr("The CDN goes on refusing whoever is on its list {list} ({n}).", { n: fmt(l.entries), list: clean(l.list || l.id) }) + " " + edgeRuleOff()))),
         allowed.enabled ? el("button", { type: "button", class: "btn", onclick: () => doing(() => write("DELETE", "api/bypass/" + encodeURIComponent(name)), tr("Back to normal on {host}.", { host: hostName(b.host) })) },
           attack ? tr("stop challenging") : wait ? tr("close the waiting room") : tr("enforce again"))
           : el("code", {}, "tempeh ctl " + (attack ? "attack" : wait ? "wait" : "bypass") + " off " + clean(name)));
@@ -7846,7 +7849,103 @@
 
   // ---- bans and status -------------------------------------------------------
 
+  // The bans handed on to a CDN (edge_push): state.edge is how its list is
+  // (api/status), state.edgeBans, on this page, each ban's place by its id
+  // (api/edge-push): { why } held back, or { on } whether the list has it.
+
+  // Why a ban is held back from the list, as its row says it.
+  const HELD_WHY = {
+    no_address: tr("not an address"),
+    source: tr("left out by edge_push.sources"),
+    short: tr("shorter than edge_push.min_ttl"),
+    wide: tr("too wide a network"),
+    not_public: tr("not on the internet"),
+    protected: tr("a proxy, or never to be refused"),
+    signed_in: tr("the dashboard was used from there"),
+    unproven: tr("the CDN does not prove its clients (proxy_proof)"),
+    covered: tr("inside another ban"),
+    crowded: tr("one of many in the same IPv6 /48"),
+    full: tr("the list is full"),
+  };
+
+  // rep: null on the other pages, which do not ask; what was known stays.
+  function noteEdgeBans(rep, failed) {
+    if (failed) state.edgeBans = new Map();
+    else if (rep) state.edgeBans = new Map((rep.entries || []).map((e) => [e.ban, { on: e.on_list }])
+      .concat((rep.held_bans || []).map((h) => [h.ban, { why: HELD_WHY[h.why] || clean(h.why) }])));
+  }
+
+  // edgePlace is a ban's place: the dot's kind, its word, and why.
+  function edgePlace(id) {
+    if (!state.edgeBans) return { word: "" }; // asked for just now
+    const at = state.edgeBans.get(id);
+    if (!at) return { kind: "off", word: tr("not known") };
+    if (at.why) return { kind: "off", word: tr("held back"), why: at.why };
+    if (state.edge.mode !== "on") return { kind: "off", word: tr("would be listed") };
+    return at.on ? { kind: "ok", word: tr("on the list") } : { kind: "off", word: at.on === false ? tr("waiting") : tr("not known") };
+  }
+
+  // The lists that hold tempeh's bans just now, as far as is known.
+  const edgeLists = (rep) => !rep ? [] : (rep.mode === "on" && rep.look ? [rep.look] : []).concat(rep.old || []).filter((l) => l.entries);
+  const edgeRuleOff = () => tr("To let them in now, switch off the rule that uses the list at Cloudflare.");
+
+  // edgeLines is how the list is: its numbers, then what does not go as it
+  // should and what helps. kind is a mark's; the numbers have none. short is
+  // for the status, where the row has little room.
+  function edgeLines(rep) {
+    const out = [], line = (kind, text, short) => out.push({ kind, text, short: short || text });
+    const l = rep.look, held = Object.values(rep.held || {}).reduce((a, n) => a + n, 0);
+    const n = { total: fmt(rep.total), held: fmt(held) };
+    if (rep.mode === "dry_run") line("", tr("Bans for the CDN's list: {total}, held back: {held}. This is a dry run: nothing is written there.", n));
+    else if (rep.mode === "on" && (!l || l.error)) line("", tr("Bans for the CDN's list: {total}, held back: {held}.", n));
+    else if (rep.mode === "on") {
+      line("", tr("Bans on the CDN's list {list}: {n}; to add: {add}, to take off: {remove}, held back: {held}.",
+        { ...n, list: clean(l.list), n: fmt(l.entries), add: fmt(l.add), remove: fmt(l.remove) }));
+    }
+    const overdue = (c) => c.overdue && line("bad", tr("Still refused though the ban is over: {n} on the list {list}, the first since {when}.",
+      { n: fmt(c.overdue), list: clean(c.list), when: stamp(c.oldest) }) + " " + edgeRuleOff());
+    if (l) {
+      if (l.error) line("bad", tr("The list cannot be used: {error}", { error: clean(l.error) }));
+      overdue(l);
+    }
+    for (const c of rep.old || []) {
+      const v = { list: clean(c.list || c.id), n: fmt(c.entries), error: clean(c.error || "") };
+      const later = rep.mode !== "on" && (!rep.empty_from || Date.parse(rep.empty_from) > Date.now());
+      if (c.error) line("bad", tr("The list {list} may still hold bans ({n}), which stay there: {error}", v));
+      else if (!c.entries && c.checked) line("off", tr("The list {list} holds no bans any more.", v));
+      else if (!later) line("off", tr("The list {list} may still hold bans ({n}), which are being taken off.", v));
+      else if (rep.empty_from) line("off", tr("The list {list} may still hold bans ({n}), which are taken off from {when} on.", { ...v, when: stamp(rep.empty_from) }));
+      else line("off", tr("The list {list} may still hold bans ({n}); another worker keeps it, or takes them off.", v));
+      overdue(c);
+    }
+    const w = (c) => ({ when: stamp(c.since), error: clean(c.error) });
+    if (rep.removals && rep.removals.error) line("bad", tr("Nothing is taken off the list since {when}: {error}", w(rep.removals)));
+    if (rep.adds && rep.adds.error) line("warn", tr("No ban is added to the list since {when}: {error}", w(rep.adds)));
+    if ((rep.unproven || []).length) {
+      line("warn", tr("Only bans a person made are for the list: anyone with an account at {cdns} can send requests that seem to come from someone else, and get that person banned. Name {cdns} in trusted_proxies, with proxy_proof and require: true.",
+        { cdns: clean(rep.unproven.join(", ")) }), tr("Only bans a person made are for the list, as {cdns} does not prove its clients.", { cdns: clean(rep.unproven.join(", ")) }));
+    }
+    if (rep.differs && l) line("warn", tr("{worker} keeps the list with other settings than this worker has: reload it.", { worker: clean(l.node) }));
+    return out;
+  }
+
+  // edgeStill is what to add once a ban is lifted: the CDN goes on refusing
+  // one on its list until it is off it. "" for one that is not there.
+  function edgeStill(id) {
+    const rep = state.edge, lists = edgeLists(rep), at = state.edgeBans && state.edgeBans.get(id);
+    if (!lists.length) return "";
+    // Not on this list, or held back while nothing is to go from it, and no other list.
+    if (at && !(rep.old || []).length && (at.on === false || (at.why && !rep.look.remove && !rep.look.error && !rep.open))) return "";
+    const why = rep.removals && rep.removals.error || (lists.find((l) => l.blind) || {}).error;
+    if (why) return " " + tr("The CDN may go on refusing it: nothing is taken off its list just now ({error}).", { error: clean(why) }) + " " + edgeRuleOff();
+    if (rep.mode !== "on" && (!rep.empty_from || Date.parse(rep.empty_from) > Date.now())) return " " + tr("The CDN may go on refusing it until its list is emptied.") + " " + edgeRuleOff();
+    return " " + tr("The CDN may go on refusing it for a few minutes.");
+  }
+
   function renderBans() {
+    const edge = state.edge && state.edge.mode !== "off";
+    const created = edge ? "opt opt--mid" : "opt"; // makes room for the CDN's column
+    full($("bans-edge"), state.edge ? edgeLines(state.edge).map((l) => el("p", { class: l.kind ? null : "meta" }, l.kind ? mark(l.kind, l.text) : l.text)) : null);
     const bans = state.bans.filter((b) => !isGone("ban:" + b.id));
     if (!bans.length) {
       empty($("bans"), tr("No active bans."), tr("{command} adds one.", { command: "tempeh ctl ban <ip|cidr|ja4|swarm> -ttl 1h -reason \"...\"" }));
@@ -7857,10 +7956,13 @@
       { key: "value", label: tr("value"), sort: (b) => b.value },
       { key: "reason", label: tr("reason"), cls: "opt", sort: (b) => b.reason || "" },
       { key: "hits", label: tr("hits"), cls: "num", sort: (b) => b.hits },
-      { key: "created", label: tr("created"), cls: "opt", first: -1, sort: (b) => Date.parse(b.created) },
+      { key: "created", label: tr("created"), cls: created, first: -1, sort: (b) => Date.parse(b.created) },
       { key: "expires", label: tr("expires"), sort: (b) => b.expires ? Date.parse(b.expires) : Infinity },
+      edge ? { key: "edge", label: tr("at the CDN"), sort: (b) => { const p = edgePlace(b.id); return p.word + " " + (p.why || ""); } } : null,
       allowed.enabled ? actionsCol() : null,
-    ], (b) => el("tr", { key: b.kind + ":" + b.value },
+    ], (b) => {
+      const at = edge ? edgePlace(b.id) : null;
+      return el("tr", { key: b.kind + ":" + b.value },
           el("td", { class: "nowrap" }, b.kind),
           el("td", { class: "fill" }, el("span", { class: "country" },
             // where the address was banned from: its flag, the country's name to hover and to screen readers
@@ -7871,9 +7973,12 @@
             b.kind === "ja4" ? ja4Help(b.value) : null)),
           el("td", { class: "opt" }, clean(b.reason || "")),
           el("td", { class: "num" }, fmt(b.hits)),
-          el("td", { class: "opt nowrap" }, el("time", { datetime: b.created }, relative(b.created))),
+          el("td", { class: "nowrap " + created }, el("time", { datetime: b.created }, relative(b.created))),
           el("td", { class: "nowrap" }, b.expires ? el("time", { datetime: b.expires, title: stamp(b.expires) }, relative(b.expires)) : tr("never")),
-          allowed.enabled ? el("td", {}, sureButton(tr("unban"), () => doing(removal("ban:" + b.id, "api/bans/" + encodeURIComponent(b.id)), tr("Unbanned {value}.", { value: clean(b.value) })), "ban:" + b.id)) : null), { label: tr("Ban pages") }));
+          at ? el("td", { class: "edge-at" }, at.word ? mark(at.kind, at.word) : null, at.why ? el("span", { class: "fact__sub" }, at.why) : null) : null,
+          allowed.enabled ? el("td", {}, sureButton(tr("unban"), () => doing(removal("ban:" + b.id, "api/bans/" + encodeURIComponent(b.id)),
+            () => tr("Unbanned {value}.", { value: clean(b.value) }) + edgeStill(b.id)), "ban:" + b.id)) : null);
+    }, { label: tr("Ban pages"), stack: !!edge })); // one column more than fits a phone
   }
 
   // A state as a dot and its word: ok, warn, bad or off. The dot repeats
@@ -8006,6 +8111,12 @@
       const st = l.failed ? mark(l.fetched ? "warn" : "bad", l.fetched ? tr("stale") : tr("failed")) : l.fetched ? mark("ok", tr("loaded")) : mark("off", tr("waiting"));
       row(tr("proxy {name} address list", { name: clean(l.proxy) }), st,
         tr("{builtin} ranges built in, {fetched} fetched", { builtin: fmt(l.built_in), fetched: fmt(l.fetched) }) + why(l.failed), age(l.updated));
+    }
+    if (s.edge_push) {
+      const e = s.edge_push, l = e.look, lines = edgeLines(e), has = (kind) => lines.some((x) => x.kind === kind);
+      row(tr("bans at the CDN"), has("bad") ? mark("bad", tr("failed")) : has("warn") ? mark("warn", tr("partly"))
+        : e.mode === "off" ? mark("off", tr("being emptied")) : e.mode === "dry_run" ? mark("off", tr("dry run")) : !l ? mark("off", tr("waiting")) : mark("ok", tr("current")),
+        lines.map((x) => /[.。]$/.test(x.short) ? x.short : x.short + ".").join(" "), age(l && l.checked, (when) => tr("checked {when}", { when })));
     }
     if (s.networks) row(tr("networks (ASN)"), mark("ok", tr("loaded")), clean(s.networks), "");
     for (const o of s.log_outputs || []) {
@@ -10543,7 +10654,7 @@
     // The statistics compare with the window before; the rest need not.
     const statsPath = "api/stats?window=" + state.window + "&top=10";
     const compare = state.page === "statistics" ? "&compare=1" : "";
-    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep, proposalRep, sourceRep, hubRep] = await Promise.allSettled([
+    const [status, stats, rules, bans, overall, swarms, costs, bypassing, added, uploaded, blocked, logins, served, upstreams, botRules, botStats, refusedStats, shared, tokenList, apiList, feedList, alertRep, mcpRep, serviceRep, lookupRep, reportRep, anomalyRep, patternRep, attackRep, mcpEndpoints, mcpStats, apisConf, nelRep, roomsRep, scriptsRep, thRep, cacheRep, proposalRep, sourceRep, hubRep, edgeRep] = await Promise.allSettled([
       api("api/status"),
       api(statsPath + compare + (state.host ? "&host=" + encodeURIComponent(state.host) : "")),
       api("api/rules"),
@@ -10584,6 +10695,7 @@
       state.page === "settings" && state.sec === "mcp" ? api("api/mcp/proposals") : null,
       state.page === "rules" ? api("api/rule-sources") : null,
       state.page === "rules" ? api("api/rule-hub") : null,
+      state.page === "bans" ? api("api/edge-push") : null,
     ]);
     if (gen !== state.gen) return; // another host or window took over
     const all = state.host ? overall : stats;
@@ -10606,6 +10718,8 @@
       // Numbers and a way nobody changed follow what the file says.
       if (["guard-active", "guard-per-min", "guard-queue"].every((id) => $(id).value === ($(id).dataset.was || ""))) syncGuardRoom();
     }
+    if (status.status === "fulfilled") state.edge = status.value.edge_push || null;
+    noteEdgeBans(edgeRep.value, edgeRep.status === "rejected");
     if (bypassing.status === "fulfilled") renderBypass(bypassing.value || []);
     if (logins.status === "fulfilled") renderLogins(logins.value || [], stats.status === "fulfilled" ? stats.value : null);
     if (refusedStats.status === "fulfilled" && refusedStats.value) refusing.rows = (refusedStats.value.top || {}).misdirected_hosts || [];
@@ -10861,7 +10975,7 @@
     requestAnimationFrame(fitColumns); // the table was laid out hidden
     requestAnimationFrame(keepAllPressed);
     if (top) window.scrollTo({ top: 0 });
-    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks" || page === "cache" || page === "statistics" || page === "rooms") refresh(); // their lists are only fetched while shown
+    if (page === "bots" || page === "settings" || page === "apis" || page === "anomalies" || page === "attacks" || page === "cache" || page === "statistics" || page === "rooms" || page === "rules" || page === "bans") refresh(); // their lists are only fetched while shown
     if (page === "audit") {
       pending($("audit"), 8);
       loadAudit();
@@ -10881,7 +10995,7 @@
     requestAnimationFrame(fitColumns);
     requestAnimationFrame(keepAllPressed);
     if (top) window.scrollTo({ top: 0 });
-    if (sec === "hosts" || sec === "network" || sec === "access" || sec === "mcp" || sec === "integrations") refresh();
+    if (sec === "hosts" || sec === "network" || sec === "access" || sec === "mcp" || sec === "integrations" || sec === "status") refresh();
   }
   // Access holds shared links and tokens; with neither allowed it goes.
   function renderSections() {

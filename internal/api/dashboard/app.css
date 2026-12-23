@@ -485,7 +485,7 @@ body[data-page="decisions"] .block.work { margin-top: var(--space-lg); }
 .rule-failed { color: var(--color-error); }
 /* A rule in shadow, worked out as if enforced (internal/rollout): its verdict in the table, its week under it */
 .rollout-sum { margin: 0 0 var(--space-sm); }
-.rollout-verdict, .rollout-verdict .mark, .link-kex .mark { white-space: nowrap; }
+.rollout-verdict, .rollout-verdict .mark, .link-kex .mark, .edge-at .mark { white-space: nowrap; }
 .rollout { display: grid; gap: var(--space-sm); padding: var(--space-sm) 0 var(--space-md); }
 .rollout p { margin: 0; max-width: none; }
 .rollout__said { color: var(--color-ink); }
@@ -501,6 +501,11 @@ body[data-page="decisions"] .block.work { margin-top: var(--space-lg); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
 .ban-form { margin-bottom: var(--space-sm); }
 .ban-form .input { flex: 1 1 18rem; max-width: 34rem; }
+/* how the CDN's list is (edge_push), over the bans */
+.edge-lines:not(:empty) { margin-bottom: var(--space-md); }
+.edge-lines p { margin: 0 0 var(--space-2xs); font-size: var(--text-xs); }
+.edge-lines .mark { align-items: flex-start; }
+.edge-lines .mark .dot { margin-top: var(--space-2xs); } /* on a wrapped line, beside its first */
 .rules-search { margin-bottom: var(--space-sm); }
 .select--row { height: 32px; }
 /* long lists of rules: a row is a line or two, not a card */
@@ -1335,6 +1340,7 @@ th[aria-sort] .sort-mark { opacity: 1; fill: var(--color-accent); }
   table.stack tbody td { display: block; min-width: 0; padding: 0; border: 0; }
   table.stack tbody td.fill { flex: 1 0 100%; width: auto; max-width: none; }
   table.stack tbody td.num { text-align: left; }
+  table.stack .mark { margin-inline-start: var(--space-3xs); } /* its dot apart from the column's name */
   table.stack tbody td.fill ~ td[data-label]::before { content: attr(data-label) " "; color: var(--color-muted); font-size: var(--text-xs); }
   .well { padding: var(--space-md); }
 }

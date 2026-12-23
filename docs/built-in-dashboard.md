@@ -38,7 +38,7 @@ overview and says what it needs.
 | | *Decisions* | the decisions, searched and filtered, each with why beside it |
 | | *Anomalies* | where traffic left what is normal for the hour, the rules made from it, and the last week at a glance ([Anomalies](anomalies.md#anomalies)) |
 | | *Bots* | each category, the bots that came, the bot score and the swarms ([Bot management](bot-management.md#bot-management)) |
-| | *Bans* | the active bans, each with the flag of where it came from |
+| | *Bans* | the active bans, each with the flag of where it came from and, with `edge_push`, whether [the CDN has it](blocking-at-the-cdn.md#on-the-dashboard) |
 | Protect | *Rules* | the [rules subscribed to](subscribing-to-rules.md#subscribing-to-rules) and the changes that wait, the rules, those [shared with your other tempehs](subscribing-to-rules.md#sharing-rules-between-your-own-tempehs), the score thresholds ([changed here](changing-things-from-the-dashboard.md#the-score-thresholds), with a preview) and the rule tester |
 | | *APIs* | with `openapi.apis`: each API's document and the endpoints learned from its traffic; admins add and change APIs there ([APIs](apis-openapi.md#apis-on-the-dashboard)) |
 | | *Cache* | with `cache.hosts`: the share of requests answered from the cache, and the requests and bytes it spared the upstream, over time; what the worker answering keeps, the purges of the last hour, and a purge for an operator ([Caching](caching.md#on-the-dashboard)) |
@@ -50,7 +50,7 @@ overview and says what it needs.
 | | *MCP* | the [MCP servers](mcp-servers.md#mcp-servers-on-the-dashboard) behind tempeh, which admins add and change; tempeh's own MCP server and the clients allowed |
 | | *Integrations* | the services, each with its state, beside the one open ([more](#integrations-on-the-dashboard)) |
 | | *Pages* | the editor for the challenge and blocked [pages](pages.md#pages), with a preview |
-| System | *Status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads; the upstream addresses and whether each is in use; the TLS connections tempeh makes itself, post-quantum or classical ([Post-quantum TLS](post-quantum.md#tempehs-own-connections)); the network errors browsers reported; what the sites' pages load, with new origins first, *known* and *forget* for an operator, and a note on a full host ([Page scripts](page-scripts.md#page-scripts)); folded away, where the data is kept (files, Redis or memory) |
+| System | *Status* | the workers, the version each runs and how they sync; the rules and lists tempeh loads, and the [bans at the CDN](blocking-at-the-cdn.md#on-the-dashboard); the upstream addresses and whether each is in use; the TLS connections tempeh makes itself, post-quantum or classical ([Post-quantum TLS](post-quantum.md#tempehs-own-connections)); the network errors browsers reported; what the sites' pages load, with new origins first, *known* and *forget* for an operator, and a note on a full host ([Page scripts](page-scripts.md#page-scripts)); folded away, where the data is kept (files, Redis or memory) |
 | | *Audit* | for admins: who changed what ([Audit log](reporting-and-grafana.md#audit-log)) |
 | | *Backups* | for admins, with `dashboard.actions`: the snapshots of the setup, one against what runs now, sections put back, exports and imports ([Backup and restore](backup-and-restore.md#on-the-dashboard)) |
 

@@ -873,3 +873,64 @@ func TestBanCountryFromDecision(t *testing.T) {
 		t.Errorf("countries: %v", got)
 	}
 }
+
+// What the page asks for when it is drawn, the dashboard answers: a path
+// that only the admin API has leaves a part of the page empty, and nothing
+// says so.
+func TestDashboardAnswersItsPage(t *testing.T) {
+	e := setupWith(t, "dashboard: {actions: true, hosts: [localhost, 127.0.0.1]}\n")
+	srv := httptest.NewServer(e.a.DashboardHandler())
+	defer srv.Close()
+	js, err := os.ReadFile(filepath.Join("dashboard", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	for _, m := range regexp.MustCompile(`\bapi\("(api/[^"]*[^"/])"`).FindAllStringSubmatch(string(js), -1) {
+		asked++
+		resp, err := http.Get(srv.URL + "/" + m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound && string(b) == "404 page not found\n" {
+			t.Errorf("no such path on the dashboard: %s", m[1])
+		}
+	}
+	if asked < 30 {
+		t.Fatalf("only %d paths found in app.js", asked)
+	}
+}
+
+// What is only fetched while its page, or its part of the settings, is shown is
+// fetched when that opens: else it stays empty until the next round.
+func TestDashboardFetchesWhatOpens(t *testing.T) {
+	js, err := os.ReadFile(filepath.Join("dashboard", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opens := func(set, name string) string {
+		m := regexp.MustCompile(`(?s)\n  function ` + set + `\(.*?\n  }\n`).FindString(string(js))
+		for line := range strings.Lines(m) {
+			if strings.Contains(line, name+` === "`) && strings.Contains(line, "refresh()") {
+				return line
+			}
+		}
+		t.Fatalf("%s does not refresh", set)
+		return ""
+	}
+	pages, secs, found := opens("setPage", "page"), opens("setSec", "sec"), 0
+	for _, m := range regexp.MustCompile(`(?m)^.*state\.page === "(\w+)"(?: && state\.sec === "(\w+)")?[^?\n]*\? api\(`).FindAllStringSubmatch(string(js), -1) {
+		found++
+		if !strings.Contains(pages, `page === "`+m[1]+`"`) {
+			t.Errorf("the page %s does not fetch what it shows when it opens", m[1])
+		}
+		if m[2] != "" && !strings.Contains(secs, `sec === "`+m[2]+`"`) {
+			t.Errorf("settings, %s: does not fetch what it shows when it opens", m[2])
+		}
+	}
+	if found < 20 {
+		t.Fatalf("only %d found in app.js", found)
+	}
+}

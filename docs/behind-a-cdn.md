@@ -358,6 +358,13 @@ With a proxy of your own between the CDN and tempeh, it asks for that
 proxy's addresses and sets no `origin_lock`: what your proxy passes on
 counts as passed on by it, so let only the CDN's addresses reach it.
 
+For Cloudflare it also asks whether banned addresses shall be [refused
+there](blocking-at-the-cdn.md#setting-it-up-at-cloudflare). With the ids of
+the account and the list and an API token it writes `edge_push` as a dry run,
+and the token into `config/cloudflare-lists`. If you answer no when it is run
+again, it sets `mode: off` and leaves the rest, so that tempeh takes its bans
+off the list.
+
 Workers on several hosts need the one secret the CDN sets: on the first
 host setup.sh makes it, and on every other it asks for it (paste
 `config/cdn-proof` of the first host). A host with a secret of its own

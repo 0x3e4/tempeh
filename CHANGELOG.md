@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Without [`proxy_proof`](docs/behind-a-cdn.md#prove-it-is-your-account) and `require: true` for every CDN in `trusted_proxies`, only bans a person made are for the list, as anyone with an account at the CDN could get someone else banned there. The others are held back as [`unproven`](docs/blocking-at-the-cdn.md#bans-without-a-proof), also those made before the proof was first seen. tempeh says so at the start and in `tempeh ctl edge-push`.
 - Alerts of the kind `edge_push`: people whose ban is over are still refused at the CDN, new bans do not reach it, nobody keeps it, and when it is kept again. On by default; add it if you list `notify.events` yourself.
 - Metrics `tempeh_edge_push_listed`, `_waiting`, `_overdue`, `_overdue_seconds` and `_writes_total`.
-- `tempeh ctl unban` and `tempeh ctl bypass all` say so when the CDN goes on refusing people for a while.
+- The dashboard shows the [bans at the CDN](docs/blocking-at-the-cdn.md#on-the-dashboard): on the *Bans* page whether each is on the list, waits or is held back and why, with what does not go as it should above them, and a row under *System → Status*. `on_list` in `GET /v1/edge-push` and *ON IT* in `tempeh ctl edge-push` say the same.
+- `tempeh ctl unban`, `tempeh ctl bypass all` and the dashboard say so when the CDN goes on refusing people for a while.
+- `./setup.sh` asks behind Cloudflare whether banned addresses shall be refused there, and writes `edge_push` as a dry run.
 
 ### Changed
 
@@ -26,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `notify.events` in tempeh.yaml takes `login_unusual` and `page_script`, as the docs said. tempeh did not start with them.
 - Workers whose settings name two lists no longer read both again and again.
+- On the dashboard, *Rules* and *System → Status* show all of theirs as soon as you open them, not up to 15 seconds later.
 
 ## [0.54.0] - 2026-12-23
 

@@ -202,13 +202,15 @@ func TestLogEdgePush(t *testing.T) {
 // edge-push only asks how it stands; with sync, the list is read first.
 func TestCtlEdgePush(t *testing.T) {
 	var asked []string
+	const dry = `{"mode":"dry_run","provider":"cloudflare","total":1,"held":{"short":1},"entries":[{"prefix":"8.8.8.8/32","ban":"ab","source":"manual"}],"held_bans":[{"value":"8.8.4.4","ban":"cd","why":"short"}]}`
+	answer := dry
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = append(asked, r.Method+" "+r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"mode":"dry_run","provider":"cloudflare","total":1,"held":{"short":1},"entries":[{"prefix":"8.8.8.8/32","ban":"ab","source":"manual"}],"held_bans":[{"value":"8.8.4.4","ban":"cd","why":"short"}]}`)
+		io.WriteString(w, answer)
 	}))
 	defer srv.Close()
-	for want, args := range map[string][]string{"GET /v1/edge-push": nil, "POST /v1/edge-push/sync": {"sync"}} {
+	run := func(args []string) (string, error) {
 		said, err := os.Create(filepath.Join(t.TempDir(), "said"))
 		if err != nil {
 			t.Fatal(err)
@@ -220,8 +222,18 @@ func TestCtlEdgePush(t *testing.T) {
 		os.Stdout = out
 		said.Close()
 		b, _ := os.ReadFile(said.Name())
-		if s := string(b); err != nil || !slices.Equal(asked, []string{want}) || !strings.Contains(s, "8.8.8.8/32") || !strings.Contains(s, heldWhy["short"]) {
+		return string(b), err
+	}
+	for want, args := range map[string][]string{"GET /v1/edge-push": nil, "POST /v1/edge-push/sync": {"sync"}} {
+		if s, err := run(args); err != nil || !slices.Equal(asked, []string{want}) || !strings.Contains(s, "8.8.8.8/32") || !strings.Contains(s, heldWhy["short"]) || strings.Contains(s, "ON IT") {
 			t.Errorf("%q asked %q, %v:\n%s", args, asked, err, s)
+		}
+	}
+	// Kept, each ban says whether it is there.
+	for want, on := range map[string]string{" yes\n": `,"on_list":true`, " not yet\n": `,"on_list":false`, " not known\n": ""} {
+		answer = strings.NewReplacer("dry_run", "on", `"manual"`, `"manual"`+on).Replace(dry)
+		if s, err := run(nil); err != nil || !strings.Contains(s, "ON IT") || !strings.Contains(s, want) {
+			t.Errorf("%q, %v:\n%s", want, err, s)
 		}
 	}
 	if err := (&ctl{base: srv.URL}).edgePush([]string{"now"}); err == nil {

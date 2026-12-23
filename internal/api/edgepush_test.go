@@ -103,6 +103,21 @@ func TestEdgePushAPI(t *testing.T) {
 	}
 }
 
+// The dashboard says why a ban is held back, for every reason there is.
+func TestEdgePushHeldSaid(t *testing.T) {
+	js, err := dashboardFiles.ReadFile("dashboard/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, said, _ := strings.Cut(string(js), "const HELD_WHY = {")
+	said, _, _ = strings.Cut(said, "};")
+	for _, why := range edgepush.Whys {
+		if !strings.Contains(said, "\n    "+why+": tr(\"") {
+			t.Errorf("%s has no words on the Bans page", why)
+		}
+	}
+}
+
 // Off, a list that still holds tempeh's bans stays in the status: they are
 // refused there until it is empty.
 func TestEdgePushOffNotEmpty(t *testing.T) {

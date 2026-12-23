@@ -65,7 +65,7 @@ type Check struct {
 	Node    string    `json:"node,omitempty"`    // the worker that looked
 	ID      string    `json:"id,omitempty"`      // the list's
 	List    string    `json:"list,omitempty"`    // its name
-	Entries int       `json:"entries"`           // of this tempeh's on it
+	Entries int       `json:"entries"`           // of this tempeh's on it, as it was last read and changed since
 	Error   string    `json:"error,omitempty"`   // why the list cannot be used
 	Example string    `json:"example,omitempty"` // an entry tempeh did not make, if that is why; not with NoAddress
 	Blind   bool      `json:"blind,omitempty"`   // nothing of it could be read
@@ -77,6 +77,57 @@ type Check struct {
 	// Oldest.
 	Overdue int       `json:"overdue"`
 	Oldest  time.Time `json:"oldest,omitzero"`
+	Known   *Known    `json:"known,omitempty"` // for the other workers; not in a Report
+}
+
+// Known is which of the bans for the list are on it, as it was last read and
+// changed since: by their ids those that are, or those that are not, whichever
+// are fewer.
+type Known struct {
+	On   bool     `json:"on"` // Bans are on it, and all others are not
+	Bans []string `json:"bans"`
+	// Asked are those of them that are not on it as far as is known, while
+	// Cloudflare was asked to add them and has not said what came of it.
+	Asked []string `json:"asked,omitempty"`
+}
+
+// maxKnown is how many bans Known names at most: with the default
+// max_entries it is always enough for the fewer of the two.
+const maxKnown = 2500
+
+// knownOf is nil when there are too many of both.
+func knownOf(plan []Entry, on func(Entry) bool) *Known {
+	there, not := []string{}, []string{}
+	for _, e := range plan {
+		if on(e) {
+			there = append(there, e.Ban)
+		} else {
+			not = append(not, e.Ban)
+		}
+	}
+	k := &Known{On: true, Bans: there}
+	if len(not) < len(there) {
+		k = &Known{Bans: not}
+	}
+	if len(k.Bans) > maxKnown {
+		return nil
+	}
+	slices.Sort(k.Bans) // the same is not shared anew
+	return k
+}
+
+// has tells of a ban for the list whether it is on it.
+func (k *Known) has() func(ban string) bool {
+	named := setOf(k.Bans)
+	return func(ban string) bool { return named[ban] == k.On }
+}
+
+func setOf[T comparable](of []T) map[T]bool {
+	set := make(map[T]bool, len(of))
+	for _, x := range of {
+		set[x] = true
+	}
+	return set
 }
 
 // Writes is how the changes of a kind go, adding or taking off.
@@ -328,6 +379,7 @@ func (p *Pusher) Report(all bool) Report {
 	rep.EmptyFrom = p.from
 	p.mu.Unlock()
 	look := p.lastOf(o)
+	known := look.Known
 	for _, t := range old {
 		c := Check{ID: t.List}
 		for _, known := range append(slices.Clone(rec.Old), rec.Check) {
@@ -336,6 +388,7 @@ func (p *Pusher) Report(all bool) Report {
 				break
 			}
 		}
+		c.Known = nil
 		if c.Of = ""; t.Token == "" && !rep.EmptyFrom.IsZero() && c.Error == "" {
 			c.Error = "edge_push.cloudflare has no token for its account"
 		}
@@ -356,13 +409,54 @@ func (p *Pusher) Report(all bool) Report {
 		if look.Of = ""; o.NoAddress { // set since
 			look.Example = ""
 		}
+		look.Known = nil
 		rep.Look = &look
 	}
 	rep.Differs = p.differ(o, &rec)
 	if all {
-		rep.Entries, rep.HeldBans = entries, held
+		rep.Entries, rep.HeldBans = p.onList(o, entries, known), held
 	}
 	return rep
+}
+
+// onList is entries with what known says of each. A ban of a moment ago is
+// not on the list, though known, which came with the last step of the worker
+// that keeps it, may not name it yet.
+func (p *Pusher) onList(o *Options, entries []Entry, known *Known) []Entry {
+	if o.Mode != ModeOn || known == nil {
+		return entries
+	}
+	made := make(map[string]time.Time)
+	for _, b := range p.Bans.Active() {
+		made[b.ID] = b.Created
+	}
+	has, asked, now := known.has(), setOf(known.Asked), p.now()
+	entries = slices.Clone(entries)
+	for i := range entries {
+		e := &entries[i]
+		if on := has(e.Ban) && now.Sub(made[e.Ban]) > 2*tick; on || !asked[e.Ban] {
+			e.OnList = &on
+		}
+	}
+	return entries
+}
+
+// knows sets what c says of the bans for the list, from what is on it, and
+// which of them Cloudflare was asked to add.
+func (p *Pusher) knows(o *Options, c *Check, entries []Listed, asked func(Entry) bool) {
+	plan, _ := p.planned(o)
+	there := make(map[netip.Prefix]bool, len(entries))
+	for _, l := range entries {
+		there[l.Prefix] = true
+	}
+	if c.Known = knownOf(plan, func(e Entry) bool { return there[e.Prefix] }); c.Known == nil {
+		return
+	}
+	for _, e := range plan {
+		if !there[e.Prefix] && asked(e) {
+			c.Known.Asked = append(c.Known.Asked, e.Ban)
+		}
+	}
 }
 
 // differ reports whether the worker that keeps the list, another one, does so
@@ -482,6 +576,13 @@ func (p *Pusher) Look(ctx context.Context, force bool) error {
 	if l != nil {
 		off, on := p.diff(o, l.Entries, true)
 		c.Add, c.Remove, c.Overdue, c.Oldest = len(on), len(off), was.Overdue, was.Oldest
+		if err == nil {
+			asked := map[string]bool{}
+			if was.Known != nil {
+				asked = setOf(was.Known.Asked)
+			}
+			p.knows(o, &c, l.Entries, func(e Entry) bool { return asked[e.Ban] })
+		}
 	}
 	p.found(c)
 	p.mu.Lock()
@@ -550,6 +651,15 @@ func (p *Pusher) see(ctx context.Context, o *Options, t target, was Check, each 
 	c := Check{Of: o.of(), Checked: now, Node: p.Node, ID: t.List, List: was.List, Next: now.Add(o.Resync)}
 	l, err := p.Client.Read(ctx, t.Cloudflare, each)
 	c.Blind = l == nil
+	var refused *APIError
+	if there := !errors.As(err, &refused) || refused.Status != 404; there {
+		if c.Blind {
+			c.Entries = was.Entries // for all that is known they are still there
+		}
+		if t.keep {
+			c.Known = was.Known // until it is read
+		}
+	}
 	wrong := err
 	if l != nil {
 		ids := p.Lists.IDs()
