@@ -52,6 +52,40 @@ func TestNamedProxies(t *testing.T) {
 	}
 }
 
+// A CDN taken at its word names any client for each of its customers: by name
+// without a required proof, and by its addresses, which have none.
+func TestUnprovenProxies(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte(strings.Repeat("5e", 32)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	proof := func(name, require string) string {
+		return name + ": {header: X-Proof, client_header: X-Client, secret_file: '" + filepath.ToSlash(secret) + "', require: " + require + "}"
+	}
+	for body, want := range map[string]string{
+		"": "",
+		"trusted_proxies: [10.0.0.0/8, 'fd00::/8', 127.0.0.1, 198.51.100.7]":                                 "", // your own
+		"trusted_proxies: [cloudflare]":                                                                      "cloudflare",
+		"trusted_proxies: [cloudflare]\nproxy_proof: {" + proof("cloudflare", "false") + "}":                 "cloudflare",
+		"trusted_proxies: [Cloudflare]\nproxy_proof: {" + proof("Cloudflare", "true") + "}":                  "",
+		"trusted_proxies: [fastly, cloudflare]\nproxy_proof: {" + proof("cloudflare", "true") + "}":          "fastly",
+		"trusted_proxies: [fastly, cloudflare]":                                                              "cloudflare fastly",
+		"trusted_proxies: ['104.16.0.0/13']":                                                                 "cloudflare",
+		"trusted_proxies: [104.16.0.1]":                                                                      "cloudflare",
+		"trusted_proxies: ['2606:4700::/32']":                                                                "cloudflare",
+		"trusted_proxies: [cloudflare, '104.16.0.0/13']\nproxy_proof: {" + proof("cloudflare", "true") + "}": "", // the name wins
+		"trusted_proxies: ['0.0.0.0/0', cloudflare]\nproxy_proof: {" + proof("cloudflare", "true") + "}":     "bunny cloudfront fastly",
+	} {
+		c, err := loadYAML(t, body+"\n")
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if got := strings.Join(c.UnprovenProxies(), " "); got != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+}
+
 // The built-in lists, as scripts/cdnranges.go writes them: public masked
 // ranges, IPv4 and IPv6 each, and no address two proxies share (it would
 // be taken as either's, with either's proof).

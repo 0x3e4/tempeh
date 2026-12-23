@@ -887,7 +887,7 @@ func cmdRun(args []string) error {
 	}
 	// The bans handed on to a CDN (edge_push): on or off with a reload.
 	pusher := &edgepush.Pusher{Options: func() *edgepush.Options { return edgeOptions(current.Load(), cfg) },
-		Protected: srv.CDN.Prefixes, SignedIn: signedInFrom.From, Bans: bans, Lists: edgeLists, Shared: newEdgeShared(cfg, cl),
+		Protected: srv.CDN.Prefixes, SignedIn: signedInFrom.From, Proven: srv.ClientsProven, Bans: bans, Lists: edgeLists, Shared: newEdgeShared(cfg, cl),
 		// Without all of the bans, or the ranges that are never handed on,
 		// the list would be changed for nothing and back again.
 		Ready: func() bool { return sharedNow.Load() && srv.CDN.Tried() },

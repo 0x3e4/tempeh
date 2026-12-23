@@ -179,10 +179,13 @@ func logEdgePush(log *slog.Logger, was, cfg, start *config.Config, n notify.Opti
 	if e.MaxEntries > cloudflareFree {
 		log.Warn("edge_push: Cloudflare takes 10,000 entries in all lists of an account together, below its Enterprise plan", "max_entries", e.MaxEntries)
 	}
-	if !slices.Contains(cfg.NamedProxies(), "cloudflare") {
-		log.Warn("edge_push: trusted_proxies does not name cloudflare: behind Cloudflare tempeh then takes its addresses for its clients', and with no Cloudflare in front its list blocks nobody")
-	} else if proof, ok := cfg.Proof("cloudflare"); !ok || !proof.Require {
-		// The addresses Cloudflare's servers connect from are every customer's.
-		log.Warn("edge_push: anyone with a Cloudflare account can send requests that seem to come from someone else, and have that person banned, at the CDN too: set proxy_proof.cloudflare with require: true")
+	// trusted_proxies and proxy_proof are as the start has them.
+	automatic := slices.ContainsFunc(e.Sources, func(s string) bool { return s != state.FromPerson })
+	if cdns := start.UnprovenProxies(); len(cdns) > 0 {
+		if automatic {
+			log.Warn("edge_push: only bans a person made are handed on: " + unprovenCDNs(cdns))
+		}
+	} else if !slices.Contains(start.NamedProxies(), "cloudflare") {
+		log.Warn("edge_push: trusted_proxies does not name cloudflare. Behind a Cloudflare Tunnel that is right. Behind a proxy of your own that reads the visitor from Cloudflare's headers, anyone with a Cloudflare account can get someone else banned: set sources: [manual]. With no Cloudflare in front the list blocks nobody")
 	}
 }

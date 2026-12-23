@@ -33,8 +33,9 @@ the dashboard nor a restored snapshot changes which list refuses clients.
 
 **Set up `proxy_proof` first**, with `require: true`. Without it anyone with
 a Cloudflare account can send you requests that seem to come from someone
-else, and get that person banned: with a list, at the CDN too. tempeh warns
-at the start while it is missing. See [Prove it is your
+else, and get that person banned. So until a request has come with the proof,
+only bans a person made go to the list, and the others are held back as
+[`unproven`](#bans-without-a-proof). See [Prove it is your
 account](behind-a-cdn.md#prove-it-is-your-account).
 
 ## Setting it up at Cloudflare
@@ -112,6 +113,7 @@ in whom it never sees, so these stay in tempeh, where they hold as ever:
 | `not_public` | is of a private or reserved address |
 | `protected` | touches one of `trusted_proxies`, a CDN tempeh knows, `never`, `kernel.never_escalate` or `dashboard.mcp.allow_from` |
 | `signed_in` | touches an address the dashboard was used from in the last 24 hours |
+| `unproven` | was not made by a person, and [someone else may have named its address](#bans-without-a-proof) |
 | `covered` | is inside another ban that lasts as long and comes first |
 | `crowded` | is one of tempeh's own, and eight others in the same IPv6 /48 are for the list already |
 | `full` | is beyond `max_entries` |
@@ -133,6 +135,27 @@ down.
 
 Someone who has not used it for a day is not covered: put fixed addresses
 into `never`.
+
+### Bans without a proof
+
+`unproven` holds back tempeh's own bans and those of MCP clients, as nobody
+looked at where the address came from. It ends once every CDN in
+`trusted_proxies`, named or given by its addresses, has `proxy_proof` with
+`require: true` and a request came with the proof. `tempeh ctl edge-push` names
+the CDNs that are missing.
+
+Bans made before that, or in the minute after, stay in tempeh until they end.
+It starts anew, and such bans come off the list, after `tempeh ctl proof
+forget`, a change of the proof's `header`, or a start of any worker without
+`require: true`.
+
+Bans a person made are handed on all the same, a confirmed proposal too.
+Without the proof, make sure first that the address is not a made-up one.
+
+Behind a Cloudflare Tunnel alone nobody else can name a visitor, so there is
+nothing to prove: leave `cloudflare` out of `trusted_proxies`. If a proxy of
+your own reads the visitor from Cloudflare's headers, tempeh cannot see that,
+and holds nothing back: set `sources: [manual]`.
 
 ## How the list is kept
 

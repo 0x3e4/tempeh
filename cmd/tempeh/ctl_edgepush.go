@@ -124,10 +124,20 @@ func edgePushNotes(rep *edgepush.Report) []string {
 	if rep.Open != nil {
 		out = append(out, "Cloudflare has not finished a change of "+local(rep.Open.Since)+"; the next one waits for it")
 	}
+	if len(rep.Unproven) > 0 {
+		out = append(out, "only bans a person made are for the list: "+unprovenCDNs(rep.Unproven)+"; it counts once a request came with the proof")
+	}
 	if rep.Differs && rep.Look != nil {
 		out = append(out, clean(rep.Look.Node)+" keeps the list with other settings than this worker has: reload it")
 	}
 	return out
+}
+
+// unprovenCDNs says what the CDNs named let others do, and what helps.
+func unprovenCDNs(names []string) string {
+	all := clean(strings.Join(names, ", "))
+	return "anyone with an account at " + all + " can send requests that seem to come from someone else, and get that person banned; name " + all +
+		" in trusted_proxies, with proxy_proof and require: true"
 }
 
 // edgeLine is what to say after a ban was lifted, or everyone let in: the CDN
@@ -188,6 +198,7 @@ var heldWhy = map[string]string{
 	edgepush.WhyNotPublic: "not on the internet",
 	edgepush.WhyProtected: "a proxy, a CDN, or in edge_push.never, kernel.never_escalate or dashboard.mcp.allow_from",
 	edgepush.WhySignedIn:  "the dashboard was used from there in the last day",
+	edgepush.WhyUnproven:  "not made by a person, and before every CDN proved who its clients are (proxy_proof)",
 	edgepush.WhyCovered:   "inside another ban that lasts as long and comes first",
 	edgepush.WhyCrowded:   "one of many in the same IPv6 /48",
 	edgepush.WhyFull:      "beyond edge_push.max_entries",

@@ -33,7 +33,7 @@ type Options struct {
 	Mode       string
 	Cloudflare Cloudflare    // with ModeOff too, as far as it is set: what is left on a list is taken off with it
 	Resync     time.Duration // how often the list is read
-	Rules      Rules         // Protected, SignedIn and Listed are Pusher's to fill
+	Rules      Rules         // Protected, SignedIn, Unproven, Proven and Listed are Pusher's to fill
 	MaxAdds    int           // at most so many bans go to the list in an hour
 	// NoAddress leaves an address of the list's out of what is wrong with
 	// it (privacy.addresses: pseudonymize): that is logged and kept.
@@ -128,8 +128,11 @@ type Report struct {
 	Differs   bool           `json:"differs,omitempty"` // the worker that keeps the list (Look.Node) has other settings than this one
 	Total     int            `json:"total"`             // the bans the list is to hold
 	Held      map[string]int `json:"held,omitempty"`    // the bans held back, by why
-	Entries   []Entry        `json:"entries,omitempty"`
-	HeldBans  []Held         `json:"held_bans,omitempty"`
+	// Unproven are the CDNs for which none but a person's bans are handed on
+	// just now (Rules.Unproven), when others are wanted.
+	Unproven []string `json:"unproven,omitempty"`
+	Entries  []Entry  `json:"entries,omitempty"`
+	HeldBans []Held   `json:"held_bans,omitempty"`
 }
 
 // Idle reports whether there is nothing to say: edge_push is off and has
@@ -166,17 +169,21 @@ type Pusher struct {
 	Options   func() *Options       // the settings in effect
 	Protected func() []netip.Prefix // what is never handed on, beside Options' own
 	SignedIn  func() []netip.Prefix // where people signed in to the dashboard come from
-	Bans      Bans
-	Lists     *state.EdgeLists // which entries are this tempeh's, and where
-	Ready     func() bool      // whether the bans and all of the above are there; nil: yes
-	Bypassed  func() bool      // whether everyone is let in just now; nil: no
-	Shared    Shared           // nil: this worker is the only one
-	Client    *Client
-	Tell      func(key string, ev notify.Event) // tells a person, once for each key; nil: nobody
-	Node      string
-	Log       *slog.Logger
-	Now       func() time.Time                                 // tests; nil: time.Now
-	Rest      func(ctx context.Context, d time.Duration) error // tests; nil: rest
+	// Proven says since when nobody but a CDN itself names the client of a
+	// request through it, and the CDNs that is not so for (Rules.Unproven,
+	// Rules.Proven); nil: no CDN names one.
+	Proven   func() (since time.Time, unproven []string)
+	Bans     Bans
+	Lists    *state.EdgeLists // which entries are this tempeh's, and where
+	Ready    func() bool      // whether the bans and all of the above are there; nil: yes
+	Bypassed func() bool      // whether everyone is let in just now; nil: no
+	Shared   Shared           // nil: this worker is the only one
+	Client   *Client
+	Tell     func(key string, ev notify.Event) // tells a person, once for each key; nil: nobody
+	Node     string
+	Log      *slog.Logger
+	Now      func() time.Time                                 // tests; nil: time.Now
+	Rest     func(ctx context.Context, d time.Duration) error // tests; nil: rest
 
 	keeper keeper // Run's alone
 
@@ -210,6 +217,8 @@ type plan struct {
 	listed  map[netip.Prefix]bool // what the list holds, as this worker last read it
 	entries []Entry
 	held    []Held
+
+	unproven []string // Rules.Unproven
 }
 
 const planFor = 15 * time.Second
@@ -247,10 +256,23 @@ func (p *Pusher) planned(o *Options) ([]Entry, []Held) {
 	r := o.Rules
 	r.Protected = append(append([]netip.Prefix{}, r.Protected...), p.Protected()...)
 	r.SignedIn = p.SignedIn()
+	if p.Proven != nil {
+		r.Proven, r.Unproven = p.Proven()
+	}
 	r.Listed = p.plan.listed
 	entries, held := Plan(p.Bans.Active(), r)
-	p.plan = plan{at: now, gen: gen, opt: *o, listed: r.Listed, entries: entries, held: held}
+	p.plan = plan{at: now, gen: gen, opt: *o, listed: r.Listed, entries: entries, held: held, unproven: r.Unproven}
 	return entries, held
+}
+
+// unproven is Report.Unproven, as the last plan had it.
+func (p *Pusher) unproven(o *Options) []string {
+	if !slices.ContainsFunc(o.Rules.Sources, func(s string) bool { return s != state.FromPerson }) {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.plan.unproven
 }
 
 // replan has the plan made anew when it is next asked for. listed is what
@@ -326,7 +348,7 @@ func (p *Pusher) Report(all bool) Report {
 		return rep
 	}
 	entries, held := p.planned(o)
-	rep.Mode, rep.Total, rep.Held = o.Mode, len(entries), map[string]int{}
+	rep.Mode, rep.Total, rep.Held, rep.Unproven = o.Mode, len(entries), map[string]int{}, p.unproven(o)
 	for _, h := range held {
 		rep.Held[h.Why]++
 	}

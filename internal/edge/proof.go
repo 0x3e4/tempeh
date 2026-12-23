@@ -2,6 +2,7 @@ package edge
 
 import (
 	"crypto/subtle"
+	"errors"
 	"net/http"
 	"net/netip"
 	"net/textproto"
@@ -35,6 +36,10 @@ type proofStat struct {
 	// (Unix seconds), at most once a minute.
 	present atomic.Bool
 	noted   atomic.Int64
+	// since is from when on this worker knows that no request was taken
+	// without the proof, if it is required (Unix nanoseconds): it saw it
+	// then. 0: it did not, or a worker took one since.
+	since atomic.Int64
 }
 
 // armed reports whether require holds for the named proxy name: this
@@ -53,6 +58,62 @@ func (s *Server) armed(name string) bool {
 	return ok
 }
 
+// ClientsProven says since when nobody else names a client through a CDN of
+// trusted_proxies: on every worker a request without the proof is refused the
+// CDN's word since then. unproven are the CDNs, by name, that every customer
+// of theirs can still name any client through: no proof is required, or none
+// was seen since it is. With no CDN there it is the zero time, as your own
+// proxies are all that is trusted.
+func (s *Server) ClientsProven() (since time.Time, unproven []string) {
+	unproven = s.cfg.UnprovenProxies()
+	for _, name := range s.cfg.RefreshedProxies() { // named, and the proof is required
+		at, ok := s.provenSince(name)
+		if !ok {
+			unproven = append(unproven, name)
+		} else if at.After(since) {
+			since = at
+		}
+	}
+	if len(unproven) > 0 {
+		slices.Sort(unproven)
+		return time.Time{}, unproven
+	}
+	return since, nil
+}
+
+// provenSince is ClientsProven for the named proxy name, whose proof is
+// required: as the workers keep it, or, where it is not kept (yet, or by a
+// host with a header of its own), as this one knows.
+func (s *Server) provenSince(name string) (time.Time, bool) {
+	st := s.proofs[name]
+	if st == nil {
+		return time.Time{}, false
+	}
+	p, _ := s.cfg.Proof(name)
+	if seen, ok := s.proofsSeen.Seen(name, p.Header); ok {
+		return seen.Required, !seen.Required.IsZero()
+	}
+	if own := st.since.Load(); own != 0 {
+		return time.Unix(0, own), true
+	}
+	return time.Time{}, false
+}
+
+// takenWithout keeps that this worker takes the word of e's proxy without the
+// proof, so that no worker counts it as required since then. At the start, and
+// when one that requires it says so: while they are restarted one by one.
+func (s *Server) takenWithout(e state.ProofSeen) {
+	if p, _ := s.cfg.Proof(e.Proxy); p.Require || e.Required.IsZero() {
+		return
+	}
+	e.Required = time.Time{}
+	go func() {
+		if err := s.proofsSeen.Keep(e); err != nil && !errors.Is(err, state.ErrNotShared) {
+			s.log.Warn("proxy_proof is not required here, but that is not kept", "proxy", e.Proxy, "err", err)
+		}
+	}()
+}
+
 // KeepProofs keeps the proofs the workers have seen in ps (a file next to
 // the bans, or Redis): one seen holds after a restart and on every
 // worker. Call it before serving.
@@ -62,6 +123,9 @@ func (s *Server) KeepProofs(ps *state.ProofsSeen) {
 		st.present.Store(ps.Kept(name))
 	}
 	ps.Watch(s.proofsChanged)
+	for _, e := range ps.List() {
+		s.takenWithout(e)
+	}
 }
 
 // proofsChanged follows the kept proofs: one gone (tempeh ctl proof
@@ -70,12 +134,19 @@ func (s *Server) KeepProofs(ps *state.ProofsSeen) {
 // with a header of its own, or one changed over) it is not gone: this
 // worker keeps what it saw, and keeps it under its own header again.
 func (s *Server) proofsChanged(m map[string]state.ProofSeen) {
+	for _, e := range m {
+		s.takenWithout(e)
+	}
 	for name, st := range s.proofs {
-		_, ok := m[name]
+		e, ok := m[name]
+		if p, _ := s.cfg.Proof(name); ok && e.Header == p.Header && e.Required.IsZero() {
+			st.since.Store(0) // a worker takes requests without it
+		}
 		if !st.present.Swap(ok) || ok {
 			continue
 		}
 		st.armed.Store(false)
+		st.since.Store(0)
 		st.noted.Store(0)
 		s.log.Warn("proxy_proof forgotten: its proxy's word is taken without it until a worker sees it again", "proxy", name)
 	}
@@ -84,21 +155,33 @@ func (s *Server) proofsChanged(m map[string]state.ProofSeen) {
 // ProofsSeen is the table of the proofs seen, kept.
 func (s *Server) ProofsSeen() *state.ProofsSeen { return s.proofsSeen }
 
-// keep keeps that this worker saw name's proof, unless it is kept already:
-// at most once a minute, off the request's way.
+// keep keeps that this worker saw name's proof, and since when it is
+// required, unless that is kept already: at most once a minute, off the
+// request's way.
 func (s *Server) keep(name string) {
 	st := s.proofs[name]
 	p, _ := s.cfg.Proof(name)
-	if _, ok := s.proofsSeen.Seen(name, p.Header); ok {
+	now := time.Now()
+	seen, ok := s.proofsSeen.Seen(name, p.Header)
+	if ok && (!p.Require || !seen.Required.IsZero() && !seen.Required.After(now)) { // after now: a clock was ahead
 		return
 	}
-	now := time.Now()
 	last := st.noted.Load()
 	if now.Unix()-last < 60 || !st.noted.CompareAndSwap(last, now.Unix()) {
 		return
 	}
+	e := state.ProofSeen{Proxy: name, Header: p.Header, At: now}
+	if ok && seen.At.Before(now) {
+		e.At = seen.At
+	}
+	if p.Require {
+		e.Required = now
+		if own := st.since.Load(); own != 0 {
+			e.Required = time.Unix(0, own)
+		}
+	}
 	go func() {
-		if err := s.proofsSeen.Note(name, p.Header, now); err != nil {
+		if err := s.proofsSeen.Keep(e); err != nil {
 			s.log.Warn("proxy_proof seen, but not kept: a restart takes its proxy's word without it again until it is seen", "proxy", name, "err", err)
 		}
 	}()
@@ -388,6 +471,9 @@ func (s *Server) arm(v via) {
 	}
 	// Armed first: a proof forgotten meanwhile (proofsChanged) is kept
 	// again below, as this request proved it.
+	if now, was := time.Now().UnixNano(), st.since.Load(); was == 0 || was > now { // later than now: the clock was ahead
+		st.since.CompareAndSwap(was, now)
+	}
 	was := st.armed.Swap(true)
 	s.keep(v.named) // unless kept under its header: a lookup, then at most a note a minute
 	if was {

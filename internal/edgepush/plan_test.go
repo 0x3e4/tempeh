@@ -98,6 +98,49 @@ func TestPlanSources(t *testing.T) {
 	wantPlan(t, bans, r, []string{"8.8.8.4/32 manual"}, []string{"8.8.8.1 source", "8.8.8.2 source", "8.8.8.3 source"})
 }
 
+// While someone else may name the client of a request, only what a person
+// decided on goes to the list, and of the other bans later only those made
+// after that was over: the ones before may be of someone who sent nothing.
+func TestPlanUnproven(t *testing.T) {
+	bans := []state.Ban{
+		ban(1, "8.8.8.1", state.CanaryReason+"followed the notice", time.Hour),
+		ban(2, "8.8.8.2", state.OffenderReason+"ban 3 in a row", time.Hour),
+		ban(3, "8.8.8.3", state.MCPReason+"scans", time.Hour),
+		ban(4, "8.8.8.4", "scans", time.Hour),
+		ban(5, "8.8.8.5", state.OffenderReason+"short", time.Minute),
+		ban(6, "9.9.9.9", state.OffenderReason+"protected", time.Hour),
+	}
+	all := []string{"8.8.8.4/32 manual", "8.8.8.3/32 mcp", "8.8.8.1/32 canary", "8.8.8.2/32 offender"}
+	person := []string{"8.8.8.4/32 manual"}
+	other := []string{"8.8.8.5 short", "9.9.9.9 protected"} // proven, they would stay here all the same
+	unproven := append([]string{"8.8.8.1 unproven", "8.8.8.2 unproven", "8.8.8.3 unproven"}, other...)
+	for name, c := range map[string]struct {
+		unproven []string
+		proven   time.Time
+		in, out  []string
+	}{
+		"no CDN names clients":     {nil, time.Time{}, all, other},
+		"one may":                  {[]string{"cloudflare"}, time.Time{}, person, unproven},
+		"one may, another did not": {[]string{"fastly"}, t0.Add(-time.Hour), person, unproven},
+		"proven before":            {nil, t0.Add(-provenAfter), all, other},
+		"proven just before":       {nil, t0.Add(-provenAfter + time.Second), person, unproven}, // another worker may not have known yet
+		"proven after":             {nil, t0.Add(time.Second), person, unproven},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := rules()
+			r.Protected = []netip.Prefix{netip.MustParsePrefix("9.9.9.9/32")}
+			r.Unproven, r.Proven = c.unproven, c.proven
+			wantPlan(t, bans, r, slices.Clone(c.in), slices.Clone(c.out))
+		})
+	}
+	// Held back, a ban takes no place and covers no other one: a person's
+	// goes to the list though a longer one of tempeh's own holds it.
+	r := rules()
+	r.Unproven, r.MaxEntries = []string{"cloudflare"}, 1
+	wantPlan(t, []state.Ban{ban(1, "8.8.8.0/24", state.OffenderReason, 0), ban(2, "8.8.8.8", state.OffenderReason, 0), ban(3, "8.8.8.8", "", time.Hour)}, r,
+		[]string{"8.8.8.8/32 manual"}, []string{"8.8.8.0/24 unproven", "8.8.8.8 unproven"})
+}
+
 // By how long a ban was made for, not what is left of it: one on the list
 // is not taken off it early.
 func TestPlanShort(t *testing.T) {

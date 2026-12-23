@@ -16,6 +16,9 @@ type ProofSeen struct {
 	Proxy  string    `json:"proxy"`
 	Header string    `json:"header"` // lower case
 	At     time.Time `json:"at"`     // when it was first seen, as kept
+	// Required is since when a request without the proof is refused the
+	// proxy's word on every worker; zero: on one it may be taken.
+	Required time.Time `json:"required,omitzero"`
 }
 
 // maxProofsSeen bounds the table: there are only so many named proxies.
@@ -95,11 +98,16 @@ func (p *ProofsSeen) Kept(name string) bool {
 
 // Note keeps that a worker saw the proof of name under header, at.
 func (p *ProofsSeen) Note(name, header string, at time.Time) error {
-	e := ProofSeen{Proxy: name, Header: strings.ToLower(header), At: at.UTC()}
-	if !p.r.valid(name, e) {
-		return fmt.Errorf("proof of %q under %q: not a named proxy and header name to keep", name, header)
+	return p.Keep(ProofSeen{Proxy: name, Header: header, At: at})
+}
+
+// Keep keeps e in place of what is kept of its proxy's proof.
+func (p *ProofsSeen) Keep(e ProofSeen) error {
+	e.Header, e.At, e.Required = strings.ToLower(e.Header), e.At.UTC(), e.Required.UTC()
+	if !p.r.valid(e.Proxy, e) {
+		return fmt.Errorf("proof of %q under %q: not a named proxy and header name to keep", e.Proxy, e.Header)
 	}
-	return p.r.Put(map[string]ProofSeen{name: e}, false)
+	return p.r.Put(map[string]ProofSeen{e.Proxy: e}, false)
 }
 
 // Forget drops what was kept of name's proof, as the file or the store has

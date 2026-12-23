@@ -127,7 +127,12 @@ func TestProxyProofRequired(t *testing.T) {
 // file, as every worker on a data directory does.
 func keptHarness(t *testing.T, file string) (*harness, *state.ProofsSeen) {
 	t.Helper()
-	h := proofHarness(t, true)
+	return keptHarnessWith(t, file, true)
+}
+
+func keptHarnessWith(t *testing.T, file string, require bool) (*harness, *state.ProofsSeen) {
+	t.Helper()
+	h := proofHarness(t, require)
 	ps, err := state.NewProofsSeen(file)
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +287,196 @@ func TestProxyProofKeptOtherHeader(t *testing.T) {
 	}
 	if st := h.srv.ProofStatus(); st[0].Armed || !st[0].SeenSince.IsZero() {
 		t.Fatalf("status: %+v", st)
+	}
+}
+
+// Since when nobody else names a client: since a worker first saw a required
+// proof, after a restart too. Not required or not seen yet it is never, and
+// forgotten, it starts anew.
+func TestClientsProven(t *testing.T) {
+	want := func(h *harness, unproven string, from, to time.Time) time.Time {
+		t.Helper()
+		since, names := h.srv.ClientsProven()
+		if strings.Join(names, " ") != unproven || since.Before(from) || since.After(to) {
+			t.Fatalf("proven since %s, unproven %q; want %s to %s, %q", since, names, from, to, unproven)
+		}
+		return since
+	}
+	var never time.Time
+	want(newHarness(t, "trusted_proxies: [127.0.0.1]\n"), "", never, never) // no CDN: your own proxy alone
+	want(newHarness(t, "trusted_proxies: [127.0.0.1, cloudflare]\n"), "cloudflare", never, never)
+	h := proofHarness(t, false)
+	h.get("/", viaCloudflare(proofSecret))
+	want(h, "cloudflare", never, never)
+
+	file := filepath.Join(t.TempDir(), "proofs-seen.json")
+	h1, ps1 := keptHarness(t, file)
+	want(h1, "cloudflare", never, never)
+	h1.get("/", viaCloudflare("")) // taken, as it was not seen yet
+	h1.get("/", viaCloudflare("wrong"))
+	want(h1, "cloudflare", never, never)
+	began := time.Now()
+	h1.get("/", viaCloudflare(proofSecret))
+	seen := want(h1, "", began, time.Now())
+	waitKept(t, ps1)
+	if again := want(h1, "", began, time.Now()); again.After(seen) {
+		t.Fatalf("since %s, then %s", seen, again)
+	}
+	h2, ps2 := keptHarness(t, file) // restarted, and before any request
+	kept := want(h2, "", began, time.Now())
+	h2.get("/", viaCloudflare(proofSecret))
+	want(h2, "", kept, kept)
+
+	// Kept anew by a host with a header of its own: here it held all along.
+	time.Sleep(10 * time.Millisecond) // the file's change must show in its time
+	if err := ps2.Note("cloudflare", "X-Their-Proof", time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps1.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	want(h1, "", seen, seen)
+	h1.get("/", viaCloudflare(proofSecret)) // kept again a minute after it was last
+	want(h1, "", seen, seen)
+
+	time.Sleep(10 * time.Millisecond)
+	if found, err := ps2.Forget("cloudflare"); !found || err != nil {
+		t.Fatalf("forget: %v %v", found, err)
+	}
+	if err := ps1.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	want(h1, "cloudflare", never, never)
+	want(h2, "cloudflare", never, never)
+	forgotten := time.Now()
+	h1.get("/", viaCloudflare(proofSecret))
+	want(h1, "", forgotten, time.Now())
+}
+
+// Kept by a clock that was years ahead, it counts from the next request with
+// the proof on.
+func TestClientsProvenClock(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "proofs-seen.json")
+	ps, _ := state.NewProofsSeen(file)
+	ahead := time.Now().AddDate(3, 0, 0)
+	if err := ps.Keep(state.ProofSeen{Proxy: "cloudflare", Header: "X-Origin-Proof", At: ahead, Required: ahead}); err != nil {
+		t.Fatal(err)
+	}
+	h, ps := keptHarness(t, file)
+	h.srv.proofs["cloudflare"].since.Store(ahead.UnixNano())
+	began := time.Now()
+	h.get("/", viaCloudflare(proofSecret))
+	waitRequired(t, ps, began)
+	since, unproven := h.srv.ClientsProven()
+	if e, _ := ps.Seen("cloudflare", "x-origin-proof"); len(unproven) > 0 || since.Before(began) || since.After(time.Now()) || e.At.After(time.Now()) {
+		t.Fatalf("%s %q %+v", since, unproven, e)
+	}
+}
+
+// waitRequired waits for the proof of cloudflare to be kept as required since
+// from at the earliest, and not later than now; the zero time: as not
+// required.
+func waitRequired(t *testing.T, ps *state.ProofsSeen, from time.Time) {
+	t.Helper()
+	for range 200 {
+		if e, ok := ps.Seen("cloudflare", "x-origin-proof"); ok && e.Required.IsZero() == from.IsZero() && !e.Required.Before(from) && !e.Required.After(time.Now()) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("not kept as required since %s: %+v", from, ps.List())
+}
+
+// A proof is counted first and required later, as the docs say: seen before,
+// it says nothing of the requests taken without it until then. No worker
+// that does not require it lets it count, and one restarted without counts as
+// well while it sees no proof at all.
+func TestClientsProvenRequiredLater(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "proofs-seen.json")
+	want := func(h *harness, from time.Time) {
+		t.Helper()
+		since, unproven := h.srv.ClientsProven()
+		if proven := len(unproven) == 0; proven == from.IsZero() || since.Before(from) || since.After(time.Now()) {
+			t.Fatalf("since %s, unproven %q; want from %s on", since, unproven, from)
+		}
+	}
+	tick := func() { time.Sleep(10 * time.Millisecond) } // the file's change must show in its time
+	var never time.Time
+	counted, ps := keptHarnessWith(t, file, false)
+	counted.get("/", viaCloudflare(proofSecret))
+	waitKept(t, ps)
+	first, _ := ps.Seen("cloudflare", "x-origin-proof")
+	want(counted, never)
+
+	h1, ps1 := keptHarness(t, file) // restarted, with require: true
+	want(h1, never)
+	began := time.Now()
+	h1.get("/", viaCloudflare(proofSecret))
+	waitRequired(t, ps1, began)
+	want(h1, began)
+	if e, _ := ps1.Seen("cloudflare", "x-origin-proof"); !e.At.Equal(first.At) {
+		t.Fatalf("first seen %s, now %s", first.At, e.At)
+	}
+
+	// The worker not restarted yet takes requests without it still.
+	tick()
+	if err := ps.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	waitRequired(t, ps, never)
+	if err := ps1.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	want(h1, never)
+	h1.srv.proofs["cloudflare"].noted.Store(0) // a minute on, and the other is gone
+	tick()
+	again := time.Now()
+	h1.get("/", viaCloudflare(proofSecret))
+	waitRequired(t, ps1, again)
+	want(h1, again)
+
+	// Not required any more, and the CDN sends none: nothing tells but the
+	// setting.
+	tick()
+	_, ps3 := keptHarnessWith(t, file, false)
+	waitRequired(t, ps3, never)
+	tick()
+	h4, _ := keptHarness(t, file)
+	want(h4, never)
+	last := time.Now()
+	h4.get("/", viaCloudflare(proofSecret))
+	want(h4, last)
+
+	// Nor with the CDN no longer named at all.
+	tick()
+	ps5, err := state.NewProofsSeen(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitRequired(t, ps5, last)
+	newHarness(t, "trusted_proxies: [127.0.0.1]\n").srv.KeepProofs(ps5)
+	waitRequired(t, ps5, never)
+}
+
+// With two CDNs, both have to prove it, and the later one counts.
+func TestClientsProvenTwo(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "proof")
+	os.WriteFile(secret, []byte(proofSecret+"\n"), 0o600)
+	p := ": {header: X-Origin-Proof, secret_file: " + secret + ", require: true}"
+	for _, order := range []string{"cloudflare, cloudfront", "cloudfront, cloudflare"} {
+		h := newHarness(t, "trusted_proxies: [127.0.0.1, "+order+"]\nproxy_proof: {cloudflare"+p+", cloudfront"+p+"}\n")
+		h.get("/", viaCloudflare(proofSecret))
+		if _, unproven := h.srv.ClientsProven(); len(unproven) != 1 || unproven[0] != "cloudfront" {
+			t.Fatalf("%q", unproven)
+		}
+		time.Sleep(5 * time.Millisecond)
+		later := time.Now()
+		hdr := viaCloudflare(proofSecret)
+		hdr["X-Forwarded-For"] = "203.0.113.7, 15.158.1.2"
+		h.get("/", hdr)
+		if since, unproven := h.srv.ClientsProven(); len(unproven) > 0 || since.Before(later) {
+			t.Fatalf("%s: %s %q", order, since, unproven)
+		}
 	}
 }
 

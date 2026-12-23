@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"slices"
@@ -254,6 +255,28 @@ func BuiltInRanges() map[string][]netip.Prefix {
 	for n, rs := range namedProxies {
 		for _, r := range rs {
 			out[n] = append(out[n], netip.MustParsePrefix(r))
+		}
+	}
+	return out
+}
+
+// UnprovenProxies are the CDNs tempeh knows that it takes at their word, by
+// name: trusted_proxies holds their ranges, and no proof is required. Every
+// customer of one can then name any address as the client. Given as
+// addresses a CDN's ranges have no proof, unless its name is there too: that
+// wins.
+func (c *Config) UnprovenProxies() []string {
+	var out []string
+	for _, n := range slices.Sorted(maps.Keys(namedProxies)) {
+		if p, ok := c.ProxyProof[n]; ok && p.Require {
+			continue
+		}
+		if slices.ContainsFunc(c.trusted, func(r proxyRange) bool {
+			return r.name == n || r.name == "trusted" && slices.ContainsFunc(namedProxies[n], func(s string) bool {
+				return r.prefix.Overlaps(netip.MustParsePrefix(s))
+			})
+		}) {
+			out = append(out, n)
 		}
 	}
 	return out

@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -143,6 +144,35 @@ func TestPusherOff(t *testing.T) {
 			t.Fatalf("%q: %v, %d reads", mode, err, f.reads)
 		}
 	}
+}
+
+// What of a CDN is not proven is said while it holds bans back.
+func TestPusherUnproven(t *testing.T) {
+	_, c, l := newFake(t)
+	w := newWorker(t, c, l, nil)
+	w.bans.list = append(w.bans.list, ban(3, "9.9.9.9", state.OffenderReason, time.Hour))
+	var since time.Time
+	var unproven []string
+	w.Proven = func() (time.Time, []string) { return since, unproven }
+	want := func(total, held int, names ...string) {
+		t.Helper()
+		w.now = w.now.Add(planFor) // the plan is kept for so long
+		if r := w.Report(false); r.Total != total || r.Held[WhyUnproven] != held || !slices.Equal(r.Unproven, names) {
+			t.Fatalf("%d for the list, %v held back, unproven %q; want %d, %d, %q", r.Total, r.Held, r.Unproven, total, held, names)
+		}
+	}
+	want(3, 0)
+	unproven = []string{"cloudflare"}
+	want(2, 1, "cloudflare")
+	since, unproven = t0.Add(time.Minute), nil // now it is; that ban is older
+	want(2, 1)
+	since = t0.Add(-time.Hour)
+	want(3, 0)
+	// Only a person's bans are wanted anyway: nothing to say.
+	unproven, w.opt.Rules.Sources = []string{"cloudflare"}, []string{state.FromPerson}
+	want(2, 0)
+	w.opt.Mode = ModeOff
+	want(0, 0)
 }
 
 func TestPusherLook(t *testing.T) {

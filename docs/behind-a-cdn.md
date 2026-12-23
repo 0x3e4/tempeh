@@ -158,7 +158,9 @@ tempeh ctl proof forget cloudflare   # DELETE /v1/proxy_proof/cloudflare/seen, a
 ```
 
 Every worker takes the CDN's word without the proof again, until one sees
-it. The audit log names who forgot it. Proven requests through another
+it. Meanwhile bans no person made [come off the CDN's
+list](blocking-at-the-cdn.md#bans-without-a-proof), if you use
+`edge_push`. The audit log names who forgot it. Proven requests through another
 zone of the same CDN keep it, as a worker holds the proof per CDN.
 
 A request without the proof keeps the Cloudflare address as its client,

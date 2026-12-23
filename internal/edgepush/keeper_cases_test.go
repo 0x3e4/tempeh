@@ -1209,3 +1209,35 @@ func TestKeepChangeDeadline(t *testing.T) {
 		t.Fatalf("ends in %v", left)
 	}
 }
+
+// Where the proof of a CDN is forgotten, tempeh's own bans come off the list,
+// those of a person stay. Seen again, only the bans made since then go on.
+func TestKeepUnproven(t *testing.T) {
+	f, c, l := newFake(t)
+	w := keeping(t, c, l, nil)
+	since, unproven := t0.Add(-time.Hour), []string(nil)
+	w.Proven = func() (time.Time, []string) { return since, unproven }
+	person, own := ban(1, "8.8.8.8", "", 6*time.Hour), ban(2, "8.8.4.4", state.OffenderReason, 6*time.Hour)
+	w.set(person, own)
+	run(3*time.Minute, w)
+	wantOn(t, f, w, "8.8.4.4", "8.8.8.8")
+	f.changes()
+
+	since, unproven = time.Time{}, []string{"cloudflare"} // the bans are as before
+	run(3*time.Minute, w)
+	wantChanges(t, f, w, "DELETE 1")
+	wantOn(t, f, w, "8.8.8.8")
+
+	since, unproven = w.now, nil
+	run(3*time.Minute, w)
+	wantChanges(t, f, w)
+	later := ban(3, "9.9.9.9", state.OffenderReason, 6*time.Hour)
+	later.Created = w.now
+	w.set(person, own, later)
+	run(3*time.Minute, w)
+	wantChanges(t, f, w, "POST 1")
+	wantOn(t, f, w, "8.8.8.8", "9.9.9.9")
+	if len(w.told) != 0 {
+		t.Fatalf("%v", w.told)
+	}
+}

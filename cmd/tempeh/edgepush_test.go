@@ -21,6 +21,7 @@ import (
 	"github.com/0x3e4/tempeh/internal/edgepush"
 	"github.com/0x3e4/tempeh/internal/notify"
 	"github.com/0x3e4/tempeh/internal/redis"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 func checkEdgeShared(t *testing.T, a, b edgepush.Shared) {
@@ -159,16 +160,18 @@ func TestLogEdgePush(t *testing.T) {
 		}
 		return c
 	}
-	const forged = "seem to come from someone else"
+	const forged = "only bans a person made are handed on: anyone with an account at cloudflare"
+	person := behind("")
+	person.EdgePush.Sources = []string{state.FromPerson}
 	for i, c := range []struct {
 		was, now *config.Config
 		want     string
 	}{{nil, off, ""}, {off, off, ""}, {nil, on, "does not name cloudflare"}, {on, on, ""}, {off, on, "mode=dry_run"}, {on, off, "is off"},
 		{on, &kept, "nobody is told"}, {on, &kept, "kept in Redis alone"}, {on, &kept, "10,000 entries"}, {on, &silent, "nobody is told"},
-		{nil, behind(""), forged}, {nil, behind("require: false"), forged}, {on, &told, "mode=on"}} {
+		{nil, behind(""), forged}, {nil, behind("require: false"), forged}, {nil, person, "mode=dry_run"}, {on, &told, "mode=on"}} {
 		out.Reset()
 		logEdgePush(log, c.was, c.now, c.now, c.now.Notify)
-		if s := out.String(); !strings.Contains(s, c.want) || (c.want == "") != (s == "") || strings.Contains(s, "s3cret") {
+		if s := out.String(); !strings.Contains(s, c.want) || (c.want == "") != (s == "") || strings.Contains(s, "s3cret") || c.now == person && strings.Contains(s, "WARN") {
 			t.Errorf("%d: %q, want %q", i, s, c.want)
 		}
 	}
@@ -178,8 +181,14 @@ func TestLogEdgePush(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if logEdgePush(log, nil, behind("require: true"), off, notify.Options{}); strings.Contains(out.String(), "WARN") {
+	proven := behind("require: true")
+	if logEdgePush(log, nil, proven, proven, notify.Options{}); strings.Contains(out.String(), "WARN") {
 		t.Errorf("nothing is wrong: %s", &out)
+	}
+	// A reload brings no proof: that takes a restart.
+	out.Reset()
+	if logEdgePush(log, off, proven, behind(""), notify.Options{}); !strings.Contains(out.String(), forged) {
+		t.Errorf("%s", &out)
 	}
 	// Apprise may be set on the dashboard; and tempeh may have been started
 	// with no place to write down what is its own.
@@ -264,6 +273,7 @@ func TestEdgePushNotes(t *testing.T) {
 		"no ban is added to the list since":                          {Adds: &edgepush.Writes{Error: "no", Since: now, Next: now}},
 		"Cloudflare has not finished a change":                       {Open: &edgepush.Operation{Since: now}},
 		"a keeps the list with other settings":                       {Differs: true, Look: good},
+		"at bunny, cloudflare can send":                              {Unproven: []string{"bunny", "cloudflare"}},
 	} {
 		if n := strings.Join(edgePushNotes(rep), "\n"); !strings.Contains(n, want) {
 			t.Errorf("%q, want %q", n, want)

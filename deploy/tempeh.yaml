@@ -967,8 +967,9 @@ reports:
 # at its edge (docs/blocking-at-the-cdn.md). dry_run reads the list and shows
 # what it would hold (tempeh ctl edge-push); on keeps it so. Whoever is on it
 # never reaches tempeh, and Cloudflare may put off taking them off again: read
-# the docs first. Set only here, taken up on reload; on needs state.bans_file
-# or cluster.redis.
+# the docs first. Without proxy_proof and require: true for each CDN in
+# trusted_proxies only bans a person made are handed on. Set only here, taken
+# up on reload; on needs state.bans_file or cluster.redis.
 # edge_push:
 #   mode: dry_run              # off (the default), dry_run or on
 #   cloudflare:

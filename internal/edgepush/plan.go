@@ -30,6 +30,12 @@ type Rules struct {
 	MaxEntries int            // at most so many
 	Protected  []netip.Prefix // a ban that touches one of these stays here
 	SignedIn   []netip.Prefix // where people signed in to the dashboard come from
+	// Unproven are the CDNs whose every customer may name the client of a
+	// request just now, and Proven is since when there are none. The bans of
+	// such requests are of whoever was named: until then only those a person
+	// made are handed on.
+	Unproven []string
+	Proven   time.Time
 	// Listed is what the CDN's list holds already, as last read: with no
 	// room for all, a new ban does not push out one that is as good.
 	Listed map[netip.Prefix]bool
@@ -63,18 +69,29 @@ const (
 	WhyNotPublic = "not_public" // not on the internet in every address
 	WhyProtected = "protected"  // touches what must never be refused (Rules.Protected)
 	WhySignedIn  = "signed_in"  // someone signed in to the dashboard from there
+	WhyUnproven  = "unproven"   // no person made it, and someone else may have named its client (Rules.Unproven)
 	WhyCovered   = "covered"    // another ban, which comes first, holds the same addresses for as long
 	WhyCrowded   = "crowded"    // beyond maxNear bans of tempeh's own in one IPv6 /48
 	WhyFull      = "full"       // beyond edge_push.max_entries
 )
 
 // Whys are the reasons above, for what counts by them.
-var Whys = []string{WhyNoAddress, WhySource, WhyShort, WhyWide, WhyNotPublic, WhyProtected, WhySignedIn, WhyCovered, WhyCrowded, WhyFull}
+var Whys = []string{WhyNoAddress, WhySource, WhyShort, WhyWide, WhyNotPublic, WhyProtected, WhySignedIn, WhyUnproven, WhyCovered, WhyCrowded, WhyFull}
 
 // maxNear is how many bans tempeh made by itself in one IPv6 /48 go to the
 // list. One machine can have as many addresses as it likes there and get each
 // banned: they would take the room, and the hour's changes, from all others.
 const maxNear = 8
+
+// provenAfter is how long a ban still counts as made without the proof: the
+// workers learn of it from each other, and their clocks differ a little.
+const provenAfter = time.Minute
+
+// unproven reports whether the client of ban may have been named by someone
+// else. What a person banned they looked at, a proposal they confirmed too.
+func (r *Rules) unproven(ban *state.Ban, source string) bool {
+	return source != state.FromPerson && (len(r.Unproven) > 0 || ban.Created.Before(r.Proven.Add(provenAfter)))
+}
 
 // Plan is what the CDN's list is to hold of the bans in effect, those that
 // count first when there is no room for all first, and what is held back.
@@ -109,6 +126,8 @@ func Plan(bans []state.Ban, r Rules) ([]Entry, []Held) {
 			hold(ban, WhyProtected)
 		case signedIn.overlap(p):
 			hold(ban, WhySignedIn)
+		case r.unproven(ban, source): // the last: what else holds it back does so when it is proven, too
+			hold(ban, WhyUnproven)
 		default:
 			taken[ban.ID] = ban
 			e := Entry{Prefix: p, Ban: ban.ID, Source: source, Until: ban.Expires, rank: rank(source), listed: r.Listed[p]}
