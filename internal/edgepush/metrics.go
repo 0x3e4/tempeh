@@ -29,7 +29,8 @@ func (p *Pusher) WriteMetrics(w io.Writer) {
 	}
 	looks := rep.Old
 	if rep.Look != nil {
-		if !slices.ContainsFunc(rep.Old, func(c Check) bool { return c.ID == rep.Look.ID }) { // a dry run's, while it is emptied
+		lists := List{ID: rep.Look.ID}.lists()
+		if !slices.ContainsFunc(rep.Old, func(c Check) bool { return slices.Contains(lists, c.ID) }) { // a dry run's, while it is emptied
 			looks = append(looks, *rep.Look)
 		}
 		ok := 1

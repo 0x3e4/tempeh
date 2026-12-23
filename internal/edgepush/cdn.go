@@ -10,8 +10,10 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -19,21 +21,25 @@ import (
 	"github.com/0x3e4/tempeh/internal/tlslink"
 )
 
-// The CDNs that can refuse tempeh's bans, as trusted_proxies names them.
-const Cloudflare, Fastly = "cloudflare", "fastly"
+// The CDNs that can refuse tempeh's bans, as edge_push names them. AWS's WAF
+// does it for CloudFront and for load balancers.
+const Cloudflare, Fastly, AWSWAF = "cloudflare", "fastly", "aws_waf"
 
 // About is what there is to know of a CDN beside its API.
 type About struct {
 	Name    string // as it calls itself
+	Key     string // what lets tempeh in there: a token, a key
 	Entries int    // how many bans go to a list there unless max_entries says otherwise
 	Room    int    // how many entries there are room for, as a rule
 	RoomIn  string // where that is, and what takes more
+	Batch   int    // how many entries one change adds or takes off at most
 }
 
 // CDNs are those by their names in tempeh.yaml.
 var CDNs = map[string]About{
-	Cloudflare: {Name: "Cloudflare", Entries: 5000, Room: 10_000, RoomIn: "in all lists of an account together, below its Enterprise plan"},
-	Fastly:     {Name: "Fastly", Entries: 1000, Room: 1000, RoomIn: "in an ACL, unless its support has raised that"},
+	Cloudflare: {Name: "Cloudflare", Key: "token", Entries: 5000, Room: 10_000, RoomIn: "in all lists of an account together, below its Enterprise plan", Batch: 1000},
+	Fastly:     {Name: "Fastly", Key: "token", Entries: 1000, Room: 1000, RoomIn: "in an ACL, unless its support has raised that", Batch: 1000}, // the most it takes
+	AWSWAF:     {Name: "AWS WAF", Key: "key", Entries: 5000, Room: awsRoom, RoomIn: "in an IP set, for IPv4 and for IPv6 each, and never more", Batch: awsRoom},
 }
 
 // NameOf is what the CDN calls itself; "the CDN" for none tempeh knows.
@@ -45,12 +51,51 @@ func NameOf(cdn string) string {
 }
 
 // List is a list of addresses at a CDN which a rule there refuses by: a
-// custom list of a Cloudflare account, an ACL of a Fastly service.
+// custom list of a Cloudflare account, an ACL of a Fastly service, the IP sets
+// of AWS WAF for IPv4 and IPv6 together.
 type List struct {
-	CDN     string // Cloudflare or Fastly
-	Account string // the id of whom it belongs to: the account, the service
-	ID      string // its own
-	Token   string // an API token that may read and change it
+	CDN     string // Cloudflare, Fastly or AWSWAF
+	Account string // the id of whom it belongs to: the account, the service (AWSSets)
+	ID      string // its own (AWSSets)
+	Token   string // an API token that may read and change it (ReadAWSCredentials)
+
+	sets *ipSets // what a change is made to: Listing.sets
+}
+
+// lists are the ids of the lists l is made of: one, but for AWS's.
+func (l List) lists() []string { return strings.Split(l.ID, ",") }
+
+// takes is which of them an address goes to.
+func (l List) takes(p netip.Prefix) string {
+	v4, v6, both := strings.Cut(l.ID, ",")
+	if both && !p.Addr().Is4() {
+		return v6
+	}
+	return v4
+}
+
+// name is what the list is called, as far as its id tells.
+func (l List) name() string {
+	if l.CDN != AWSWAF {
+		return ""
+	}
+	names := l.lists()
+	for i, id := range names {
+		names[i] = nameOfSet(id)
+	}
+	return strings.Join(names, " + ")
+}
+
+// Proxy is what trusted_proxies calls the CDN in front whose list it is, ""
+// if it has no name for it, as for AWS's load balancers.
+func (l List) Proxy() string {
+	switch {
+	case l.CDN != AWSWAF:
+		return l.CDN
+	case strings.HasSuffix(l.Account, ":global"):
+		return "cloudfront"
+	}
+	return ""
 }
 
 const (
@@ -60,9 +105,6 @@ const (
 	maxAnswer = 4 << 20
 	// askTimeout is for one request.
 	askTimeout = 20 * time.Second
-	// batch is how many entries one request adds or takes off, the most
-	// Fastly takes. Cloudflare names no limit.
-	batch = 1000
 	// pageTries is how often a page of a list is asked for.
 	pageTries = 3
 )
@@ -88,6 +130,7 @@ type api interface {
 // Carried is how far the CDN is with a change it took. With neither, the next
 // look at the list tells what came of it.
 type Carried struct {
+	Part bool   // with an error: some of it was made, or may have been
 	Done bool   // it is carried out
 	Op   string // it is not yet: what Operation is asked about
 }
@@ -96,7 +139,10 @@ type Carried struct {
 type Client struct {
 	http *http.Client
 	base string        // a test's server; "": the CDN's own
-	rest time.Duration // before a page is asked for again
+	rest time.Duration // before a page is asked for again, and between two changes at AWS
+
+	mu      sync.Mutex
+	changed time.Time // the last change asked for at AWS
 }
 
 // NewClient is a client over transport. It follows no redirect: the token
@@ -107,8 +153,11 @@ func NewClient(transport http.RoundTripper) *Client {
 }
 
 func (c *Client) at(cdn string) api {
-	if cdn == Fastly {
+	switch cdn {
+	case Fastly:
 		return fastly{c}
+	case AWSWAF:
+		return aws{c}
 	}
 	return cloudflare{c}
 }
@@ -133,12 +182,15 @@ func (c *Client) Operation(ctx context.Context, l List, op string) (done bool, e
 // Listing is what a list at a CDN holds.
 type Listing struct {
 	Name    string   // the list's, as rules name it
-	Entries []Listed // those with a mark of tempeh's, whichever tempeh's
+	Entries []Listed // those with a mark of tempeh's, whichever tempeh's; at AWS all
 	Foreign int      // how many others there are
 	Example string   // one of them
 	// Unfit is why tempeh adds nothing to a list of this name and
 	// description ("": it does).
 	Unfit string
+
+	sets   *ipSets        // AWS's, for List.sets
+	missed map[string]int // the sets of AWS's that could not be read; see counts what was in each
 }
 
 // found takes in an entry: tempeh's if it says so and names an address,
@@ -157,7 +209,9 @@ func (l *Listing) found(id, ip string, p netip.Prefix, ok bool, comment string) 
 type Listed struct {
 	ID     string // the CDN's
 	Prefix netip.Prefix
-	Mark
+	Mark   // at AWS its set's: of whom ("": no tempeh's), and no more
+
+	set string // the id of the IP set of AWS's it is in
 }
 
 // Mark is what tempeh writes as an entry's comment: which tempeh made it,
@@ -203,44 +257,56 @@ type APIError struct {
 	CDN    string
 	Status int           // the HTTP status
 	Code   int           // the API's own, 0 without one
+	Type   string        // the same at AWS, which has names for them
 	Detail string        // what the API said of it
 	Retry  time.Duration // when to ask again, if it said so
 	Write  bool          // of a change to the list
 	// Gone: the list is not there. That whom it belongs to is not there may
 	// be the token's fault, and says nothing about the list.
-	Gone bool
+	Gone  bool
+	Whose string        // the account the key is of, if AWS says that it does not know the set
+	Off   time.Duration // how fast this server's clock is, if AWS refuses the key for that
 }
 
 // Throttled reports whether the API was asked too much, whoever by.
 func (e *APIError) Throttled() bool {
-	return e.Status == http.StatusTooManyRequests || e.CDN == Cloudflare && (e.Code == codeThrottled || e.Code == codeTooFast)
+	return e.Status == http.StatusTooManyRequests || e.CDN == Cloudflare && (e.Code == codeThrottled || e.Code == codeTooFast) ||
+		e.CDN == AWSWAF && slices.Contains(awsThrottled, e.Type)
 }
 
 // Full reports whether there is no room for more entries.
 func (e *APIError) Full() bool {
-	if e.CDN == Fastly {
+	switch e.CDN {
+	case Fastly:
 		return e.Write && strings.Contains(strings.ToLower(e.Detail), "exceeding max")
+	case AWSWAF:
+		return e.Write && e.Type == awsNoRoom
 	}
 	return e.Write && (e.Code == codeFull || strings.Contains(e.Detail, "maximum number of items"))
 }
 
 // Refused reports whether the token is not good for what was asked.
 func (e *APIError) Refused() bool {
-	return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
+	return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden || e.CDN == AWSWAF && slices.Contains(awsRefused, e.Type)
 }
 
 // Error says what it means. What the API said of a change is left out, as
 // it may name an address of the list's: Detail has it.
 func (e *APIError) Error() string {
 	s := NameOf(e.CDN) + " answered " + strconv.Itoa(e.Status)
-	if e.CDN == Fastly {
+	switch e.CDN {
+	case Fastly:
 		s = e.fastly(s)
-	} else {
+	case AWSWAF:
+		s = e.aws(s)
+	default:
 		s = e.cloudflare(s)
 	}
 	switch {
 	case e.Write && e.Code != 0:
 		s += " (code " + strconv.Itoa(e.Code) + ")"
+	case e.Write && e.Type != "":
+		s += " (" + e.Type + ")"
 	case !e.Write && e.Detail != "":
 		s += ": " + e.Detail
 	}
@@ -253,7 +319,9 @@ type request struct {
 	method string
 	url    string
 	header [2]string // the one that carries the token
-	body   any       // nil: none
+	body   any       // nil: none; bytes go as they are
+	// sign, in place of header, signs the request with the body as it goes out.
+	sign func(r *http.Request, body []byte)
 }
 
 // answer is what came of a request.
@@ -267,10 +335,13 @@ type answer struct {
 func (c *Client) send(ctx context.Context, r request) (*answer, error) {
 	name := NameOf(r.list.CDN)
 	var send io.Reader
+	data, raw := r.body.([]byte)
 	if r.body != nil {
-		data, err := json.Marshal(r.body)
-		if err != nil {
-			return nil, err
+		if !raw {
+			var err error
+			if data, err = json.Marshal(r.body); err != nil {
+				return nil, err
+			}
 		}
 		send = bytes.NewReader(data)
 	}
@@ -282,8 +353,12 @@ func (c *Client) send(ctx context.Context, r request) (*answer, error) {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set(r.header[0], r.header[1])
 	req.Header.Set("User-Agent", "tempeh")
+	if r.sign != nil {
+		r.sign(req, data)
+	} else {
+		req.Header.Set(r.header[0], r.header[1])
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		var ue *url.Error // names the address asked, which says nothing here
@@ -309,7 +384,7 @@ func (c *Client) again(ctx context.Context, page func() error) (err error) {
 		}
 		err = page()
 		var a *APIError
-		if err == nil || errors.As(err, &a) && a.Status < 500 {
+		if err == nil || errors.As(err, &a) && a.Status < 500 && !(a.CDN == AWSWAF && a.Throttled()) { // which AWS means for a second
 			break
 		}
 	}
@@ -342,11 +417,12 @@ func prefixOf(s string) (netip.Prefix, error) {
 	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
+// scrub takes the token out of s, each part of one of AWS's.
 func scrub(s, token string) string {
-	if token == "" {
-		return s
+	for _, part := range strings.Fields(token) {
+		s = strings.ReplaceAll(s, part, "[token]")
 	}
-	return strings.ReplaceAll(s, token, "[token]")
+	return s
 }
 
 // plain is s, which others wrote, on one line, without control characters,

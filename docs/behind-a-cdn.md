@@ -358,12 +358,13 @@ With a proxy of your own between the CDN and tempeh, it asks for that
 proxy's addresses and sets no `origin_lock`: what your proxy passes on
 counts as passed on by it, so let only the CDN's addresses reach it.
 
-For Cloudflare and Fastly it also asks whether banned addresses shall be
-[refused there](blocking-at-the-cdn.md#blocking-at-the-cdn). With the ids and
-an API token it writes `edge_push` as a dry run, and the token into
-`config/cloudflare-lists` or `config/fastly-acl`. If you answer no when it is run
+For Cloudflare, Fastly and CloudFront it also asks whether banned addresses
+shall be [refused there](blocking-at-the-cdn.md#blocking-at-the-cdn). With the ids
+and an API token it writes `edge_push` as a dry run, and the token into
+`config/cloudflare-lists` or `config/fastly-acl`. For CloudFront these are the
+ARNs of AWS WAF's IP sets and an access key, in `config/aws-waf`. If you answer no when it is run
 again, it sets `mode: off` and leaves the rest, so that tempeh takes its bans
-off the list. It does the same when you change to the other CDN while bans are
+off the list. It does the same when you change to another CDN while bans are
 still on the first one's list: run it again once they are gone.
 
 Workers on several hosts need the one secret the CDN sets: on the first

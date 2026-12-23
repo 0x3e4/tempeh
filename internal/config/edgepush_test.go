@@ -149,8 +149,8 @@ func TestEdgePushSettings(t *testing.T) {
 		t.Fatalf("off, with a token that is none: %v", err)
 	}
 	for want, text := range map[string]string{
-		"at two CDNs":           "mode: dry_run, " + cf(id, id, good) + ", " + fs(service, acl, fgood),
-		"cloudflare and fastly": "mode: off, " + cf(id, id, good) + ", " + fs(service, acl, fgood),
+		"at more than one CDN":  "mode: dry_run, " + cf(id, id, good) + ", " + fs(service, acl, fgood),
+		"(cloudflare, fastly)":  "mode: off, " + cf(id, id, good) + ", " + fs(service, acl, fgood),
 		"service_id":            "mode: dry_run, " + fs("www.example.com", acl, fgood),
 		"acl_id":                "mode: dry_run, " + fs(service, "tempeh_blocks", fgood),
 		"token_file is missing": "mode: dry_run, " + fs(service, acl, ""),
@@ -164,6 +164,51 @@ func TestEdgePushSettings(t *testing.T) {
 			t.Errorf("%s: %v; want %q", text, err, want)
 		} else if strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), ftoken) {
 			t.Errorf("the token is in the error: %v", err)
+		}
+	}
+
+	// IP sets of AWS WAF, of which the one for IPv6 may be left out.
+	const (
+		keyID, secret = "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+		ofSet         = "arn:aws:wafv2:us-east-1:123456789012:global/ipset/"
+		set4, set6    = "tempeh-v4/a1b2c3d4-5678-90ab-cdef-111111111111", "tempeh-v6/a1b2c3d4-5678-90ab-cdef-222222222222"
+	)
+	agood := write("aws", "[default]\naws_access_key_id = "+keyID+"\naws_secret_access_key = "+secret+"\n")
+	aws := func(v4, v6, file string) string {
+		return "aws_waf: {ipv4_set: '" + v4 + "', ipv6_set: '" + v6 + "', credentials_file: '" + file + "'}"
+	}
+	if c, err = loadIn(t, dir, "edge_push: {mode: dry_run, "+aws(ofSet+set4, ofSet+set6, agood)+"}"); err != nil {
+		t.Fatal(err)
+	}
+	if o := c.EdgePushOptions(); o.List != (edgepush.List{CDN: "aws_waf", Account: "aws:us-east-1:123456789012:global", ID: set4 + "," + set6, Token: keyID + " " + secret}) || o.Rules.NoIPv6 || o.Rules.MaxEntries != 5000 || o.Rules.Room != 10000 {
+		t.Fatalf("%+v", o)
+	}
+	if c, err = loadIn(t, dir, "edge_push: {mode: dry_run, "+aws(ofSet+set4, "", agood)+"}"); err != nil || c.EdgePushOptions().List.ID != set4 || !c.EdgePushOptions().Rules.NoIPv6 {
+		t.Fatalf("without a set for IPv6: %v", err)
+	}
+	for file, token := range map[string]string{agood: keyID + " " + secret, "/nowhere": ""} {
+		if c, err = loadIn(t, dir, "edge_push: {mode: off, "+aws(ofSet+set4, "", file)+"}"); err != nil || c.EdgePushOptions().List.Token != token || c.EdgePushOptions().List.ID != set4 {
+			t.Fatalf("off, with %s: %v", file, err)
+		}
+	}
+	if c, err = loadIn(t, dir, "edge_push: {mode: off, "+aws("tempeh-v4", "", agood)+"}"); err != nil || c.EdgePushOptions().List.Token != "" {
+		t.Fatalf("off, with no ARN: %v", err)
+	}
+	for want, text := range map[string]string{
+		"(fastly, aws_waf)":                      "mode: dry_run, " + fs(service, acl, fgood) + ", " + aws(ofSet+set4, "", agood),
+		"(cloudflare, fastly, aws_waf)":          "mode: off, " + cf(id, id, good) + ", " + fs(service, acl, fgood) + ", " + aws(ofSet+set4, "", agood),
+		"edge_push.aws_waf.ipv4_set is missing":  "mode: dry_run, " + aws("", ofSet+set6, agood),
+		"edge_push.aws_waf.ipv6_set: \"x\"":      "mode: dry_run, " + aws(ofSet+set4, "x", agood),
+		"credentials_file is missing":            "mode: dry_run, " + aws(ofSet+set4, "", ""),
+		"aws_waf.credentials_file: open":         "mode: dry_run, " + aws(ofSet+set4, "", "/nowhere"),
+		"credentials_file: aws_access_key_id is": "mode: dry_run, " + aws(ofSet+set4, "", write("noid", "aws_secret_access_key = "+secret)),
+		"credentials_file: aws_secret_access_ke": "mode: dry_run, " + aws(ofSet+set4, "", write("nosecret", "aws_access_key_id = "+keyID+"\naws_secret_access_key = s3cret")),
+	} {
+		_, err := loadIn(t, dir, "edge_push: {"+text+"}")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v; want %q", text, err, want)
+		} else if strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), secret) {
+			t.Errorf("the key is in the error: %v", err)
 		}
 	}
 }

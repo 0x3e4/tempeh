@@ -27,6 +27,7 @@ type EdgePush struct {
 	// not be kept as well while the first puts tempeh off.
 	Cloudflare EdgePushCloudflare `yaml:"cloudflare"`
 	Fastly     EdgePushFastly     `yaml:"fastly"`
+	AWSWAF     EdgePushAWSWAF     `yaml:"aws_waf"`
 	// Sources: whose bans are handed on (state.BanSources).
 	Sources []string `yaml:"sources"`
 	// MinTTL: a ban made for less is not worth the CDN's while, and is
@@ -67,6 +68,17 @@ type EdgePushFastly struct {
 	Token     string `yaml:"-"` // as Cloudflare's
 }
 
+// EdgePushAWSWAF are IP sets of AWS WAF, for CloudFront or for load balancers.
+type EdgePushAWSWAF struct {
+	// IPv4Set and IPv6Set are the ARNs of two IP sets for tempeh alone. Without
+	// the second no ban of IPv6 addresses is handed on.
+	IPv4Set string `yaml:"ipv4_set"`
+	IPv6Set string `yaml:"ipv6_set"`
+	// CredentialsFile holds an access key as AWS's own tools keep it.
+	CredentialsFile string `yaml:"credentials_file"`
+	Token           string `yaml:"-"` // as Cloudflare's; the key (edgepush.ReadAWSCredentials)
+}
+
 // byCDN stands for a max_entries that is not set.
 const byCDN = math.MinInt
 
@@ -77,24 +89,29 @@ func defaultEdgePush() EdgePush {
 // On reports whether edge_push looks at bans and the CDN's list.
 func (e *EdgePush) On() bool { return e.Mode != "" && e.Mode != edgepush.ModeOff }
 
-// CDN is whose list it is, as trusted_proxies names it; "" if none is set.
+// CDN is whose list it is, as edge_push names it; "" if none is set.
 func (e *EdgePush) CDN() string {
 	switch {
 	case e.Cloudflare != EdgePushCloudflare{}:
 		return edgepush.Cloudflare
 	case e.Fastly != EdgePushFastly{}:
 		return edgepush.Fastly
+	case e.AWSWAF != EdgePushAWSWAF{}:
+		return edgepush.AWSWAF
 	}
 	return ""
 }
 
 // List is the list, with what is set of it.
 func (e *EdgePush) List() edgepush.List {
-	switch c, f := &e.Cloudflare, &e.Fastly; e.CDN() {
+	switch c, f, a := &e.Cloudflare, &e.Fastly, &e.AWSWAF; e.CDN() {
 	case edgepush.Cloudflare:
 		return edgepush.List{CDN: edgepush.Cloudflare, Account: c.AccountID, ID: c.ListID, Token: c.Token}
 	case edgepush.Fastly:
 		return edgepush.List{CDN: edgepush.Fastly, Account: f.ServiceID, ID: f.ACLID, Token: f.Token}
+	case edgepush.AWSWAF:
+		account, id, _ := edgepush.AWSSets(a.IPv4Set, a.IPv6Set) // checked, unless it is off
+		return edgepush.List{CDN: edgepush.AWSWAF, Account: account, ID: id, Token: a.Token}
 	}
 	return edgepush.List{}
 }
@@ -125,8 +142,17 @@ func (e *EdgePush) check() error {
 		return errors.New("edge_push.min_ttl must be from 1m to 720h")
 	}
 	cdn := e.CDN()
-	if cdn == edgepush.Cloudflare && e.Fastly != (EdgePushFastly{}) {
-		return errors.New("edge_push names a list at two CDNs, cloudflare and fastly: it keeps one. To change to another, leave the first with mode: off until tempeh ctl status no longer names its list")
+	var named []string
+	for _, c := range []struct {
+		name string
+		set  bool
+	}{{edgepush.Cloudflare, e.Cloudflare != EdgePushCloudflare{}}, {edgepush.Fastly, e.Fastly != EdgePushFastly{}}, {edgepush.AWSWAF, e.AWSWAF != EdgePushAWSWAF{}}} {
+		if c.set {
+			named = append(named, c.name)
+		}
+	}
+	if len(named) > 1 {
+		return fmt.Errorf("edge_push names a list at more than one CDN (%s): it keeps one. To change to another, leave the first with mode: off until tempeh ctl status no longer names its list", strings.Join(named, ", "))
 	}
 	if e.MaxEntries == byCDN {
 		if e.MaxEntries = edgepush.CDNs[cdn].Entries; cdn == "" {
@@ -148,12 +174,15 @@ func (e *EdgePush) check() error {
 	if e.never, err = parsePrefixes("edge_push.never", e.Never); err != nil {
 		return err
 	}
-	c, f := &e.Cloudflare, &e.Fastly
+	c, f, a := &e.Cloudflare, &e.Fastly, &e.AWSWAF
 	readC := func() error {
-		return readEdgeToken("edge_push.cloudflare.token_file", c.TokenFile, edgepush.CheckCloudflareToken, &c.Token)
+		return readEdgeToken("edge_push.cloudflare.token_file", c.TokenFile, alone(edgepush.CheckCloudflareToken), &c.Token)
 	}
 	readF := func() error {
-		return readEdgeToken("edge_push.fastly.token_file", f.TokenFile, edgepush.CheckFastlyToken, &f.Token)
+		return readEdgeToken("edge_push.fastly.token_file", f.TokenFile, alone(edgepush.CheckFastlyToken), &f.Token)
+	}
+	readA := func() error {
+		return readEdgeToken("edge_push.aws_waf.credentials_file", a.CredentialsFile, edgepush.ReadAWSCredentials, &a.Token)
 	}
 	if !e.On() {
 		if edgepush.CloudflareID(c.AccountID) && c.TokenFile != "" {
@@ -161,6 +190,9 @@ func (e *EdgePush) check() error {
 		}
 		if edgepush.FastlyID(f.ServiceID) && f.TokenFile != "" {
 			_ = readF()
+		}
+		if _, _, err := edgepush.AWSSets(a.IPv4Set, a.IPv6Set); err == nil && a.CredentialsFile != "" {
+			_ = readA()
 		}
 		return nil
 	}
@@ -185,18 +217,34 @@ func (e *EdgePush) check() error {
 			return errors.New("edge_push.fastly.token_file is missing: a file with the API token alone")
 		}
 		return readF()
+	case edgepush.AWSWAF:
+		if _, _, err := edgepush.AWSSets(a.IPv4Set, a.IPv6Set); err != nil {
+			return fmt.Errorf("edge_push.aws_waf.%w", err)
+		}
+		if a.CredentialsFile == "" {
+			return errors.New("edge_push.aws_waf.credentials_file is missing: a file with an access key, as AWS's own tools keep it (aws_access_key_id, aws_secret_access_key)")
+		}
+		return readA()
 	}
-	return errors.New("edge_push needs a list at a CDN: edge_push.cloudflare (account_id, list_id, token_file) or edge_push.fastly (service_id, acl_id, token_file)")
+	return errors.New("edge_push needs a list at a CDN: edge_push.cloudflare (account_id, list_id, token_file), edge_push.fastly (service_id, acl_id, token_file) or edge_push.aws_waf (ipv4_set, ipv6_set, credentials_file)")
+}
+
+// alone reads a file with a token alone, which check checks.
+func alone(check func(string) error) func(string) (string, error) {
+	return func(text string) (string, error) {
+		s := strings.TrimSpace(text)
+		return s, check(s)
+	}
 }
 
 // readEdgeToken reads the token in file, the setting key, into token.
-func readEdgeToken(key, file string, check func(string) error, token *string) error {
+func readEdgeToken(key, file string, read func(string) (string, error), token *string) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return fmt.Errorf("%s: %w", key, err)
 	}
-	s := strings.TrimSpace(string(data))
-	if err := check(s); err != nil {
+	s, err := read(string(data))
+	if err != nil {
 		return fmt.Errorf("%s: %w", key, err)
 	}
 	*token = s
@@ -211,7 +259,10 @@ func (c *Config) EdgePushOptions() *edgepush.Options {
 	e := &c.EdgePush
 	o := &edgepush.Options{Mode: e.Mode, Resync: e.Resync, MaxAdds: e.MaxAdds,
 		List:  e.List(),
-		Rules: edgepush.Rules{Sources: e.Sources, MinTTL: e.MinTTL, MaxEntries: e.MaxEntries}}
+		Rules: edgepush.Rules{Sources: e.Sources, MinTTL: e.MinTTL, MaxEntries: e.MaxEntries, NoIPv6: e.CDN() == edgepush.AWSWAF && e.AWSWAF.IPv6Set == ""}}
+	if e.CDN() == edgepush.AWSWAF { // each family has a set of its own
+		o.Rules.Room = edgepush.CDNs[edgepush.AWSWAF].Room
+	}
 	if !e.On() {
 		return o
 	}

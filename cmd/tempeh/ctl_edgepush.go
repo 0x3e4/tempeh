@@ -201,6 +201,7 @@ var heldWhy = map[string]string{
 	edgepush.WhyNotPublic: "not on the internet",
 	edgepush.WhyProtected: "a proxy, a CDN, or in edge_push.never, kernel.never_escalate or dashboard.mcp.allow_from",
 	edgepush.WhySignedIn:  "the dashboard was used from there in the last day",
+	edgepush.WhyNoIPv6:    "of IPv6 addresses, and edge_push.aws_waf names no set for them (ipv6_set)",
 	edgepush.WhyUnproven:  "not made by a person, and before every CDN proved who its clients are (proxy_proof)",
 	edgepush.WhyCovered:   "inside another ban that lasts as long and comes first",
 	edgepush.WhyCrowded:   "one of many in the same IPv6 /48",

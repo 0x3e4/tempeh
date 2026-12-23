@@ -11,11 +11,12 @@ import (
 
 // EdgeKept is an entry of EdgeLists.
 type EdgeKept struct {
-	At time.Time `json:"at"`
+	At     time.Time `json:"at"`
+	Filled bool      `json:"filled,omitempty"` // see EdgeLists.Fill
 }
 
 // EdgeList is a list at a CDN: the CDN's name ("cloudflare"), the id of the
-// account or service it belongs to, and its own.
+// account or service it belongs to, and its own. Of AWS's each IP set is one.
 type EdgeList struct{ CDN, Account, List string }
 
 // maxEdgeLists bounds the table: there is one id and one list as a rule.
@@ -34,7 +35,8 @@ type EdgeLists struct {
 	r *Records[EdgeKept]
 }
 
-var edgeKey = regexp.MustCompile(`^(id [0-9a-f]{8}|list [0-9a-f]{32} [0-9a-f]{32}|list fastly [0-9A-Za-z]{15,40} [0-9A-Za-z]{15,40})$`)
+var edgeKey = regexp.MustCompile(`^(id [0-9a-f]{8}|list [0-9a-f]{32} [0-9a-f]{32}|list fastly [0-9A-Za-z]{15,40} [0-9A-Za-z]{15,40}` +
+	`|list aws_waf aws[a-z-]{0,20}:[a-z0-9-]{5,40}:[0-9]{12}:(global|regional) [0-9A-Za-z_-]{1,128}/[0-9a-f-]{36})$`)
 
 // NewEdgeLists loads the table from file if it exists ("" keeps it in
 // memory).
@@ -124,6 +126,26 @@ func (e *EdgeLists) Keep(l EdgeList) error {
 	return e.r.Put(map[string]EdgeKept{l.key(): {At: time.Now().UTC()}}, true)
 }
 
+// Fill writes down that l was seen to be this tempeh's, by a mark on the list as
+// a whole: entries on it stay tempeh's if someone takes the mark away. That it
+// may hold some (Keep) says less, as it is written down before the first.
+func (e *EdgeLists) Fill(l EdgeList) error {
+	was, ok := e.r.Snapshot()[l.key()]
+	if was.Filled {
+		return nil
+	}
+	if !ok {
+		was.At = time.Now().UTC()
+	}
+	was.Filled = true
+	return e.r.Put(map[string]EdgeKept{l.key(): was}, false)
+}
+
+// Filled reports whether l was.
+func (e *EdgeLists) Filled(l EdgeList) bool {
+	return e != nil && e.r.Snapshot()[l.key()].Filled
+}
+
 // Drop forgets l: it holds none any more.
 func (e *EdgeLists) Drop(l EdgeList) error {
 	_, err := e.r.Remove(l.key())
@@ -144,12 +166,12 @@ func (e *EdgeLists) Share(st Store) error {
 	}
 	now, lacks := e.r.Snapshot(), map[string]EdgeKept{}
 	for k, v := range had {
-		if _, ok := now[k]; !ok {
+		if _, ok := now[k]; !ok || v.Filled && !now[k].Filled {
 			lacks[k] = v
 		}
 	}
 	if len(lacks) == 0 {
 		return nil
 	}
-	return e.r.Put(lacks, true)
+	return e.r.Put(lacks, false)
 }

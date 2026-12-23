@@ -84,6 +84,30 @@ func TestPlanGuards(t *testing.T) {
 			"2606:4700::1111 protected", "2001:4860::/31 wide"})
 }
 
+// Each family has room of its own, and the one that is full keeps none of the
+// other out.
+func TestPlanRoom(t *testing.T) {
+	r := rules()
+	r.Room = 2
+	entries, held := Plan([]state.Ban{ban(1, "8.8.8.1", "", 0), ban(2, "8.8.8.2", "", 0), ban(3, "8.8.8.3", "", 0), ban(4, "2620:fe::1", "", 0), ban(5, "2620:fe::2", "", 0), ban(6, "2620:fe::3", "", 0)}, r)
+	if len(entries) != 4 || len(held) != 2 || held[0].Why != WhyFull || held[1].Why != WhyFull || held[0].Value == held[1].Value {
+		t.Fatalf("%+v %+v", entries, held)
+	}
+}
+
+// With no list for IPv6 addresses their bans stay here, each for what else
+// holds it back first.
+func TestPlanNoIPv6(t *testing.T) {
+	r := rules()
+	r.NoIPv6, r.Unproven = true, []string{"cloudfront"}
+	wantPlan(t, []state.Ban{
+		ban(1, "8.8.8.8", "scans", time.Hour),
+		ban(2, "2001:4860:1:3::/64", "scans", time.Hour),
+		ban(3, "2001:4860:1:4::1", state.OffenderReason+"ban 3 in a row", time.Hour),
+		ban(4, "2001:4860:1:5::1", "short", time.Minute),
+	}, r, []string{"8.8.8.8/32 manual"}, []string{"2001:4860:1:3::/64 no_ipv6", "2001:4860:1:4::1 no_ipv6", "2001:4860:1:5::1 short"})
+}
+
 // What tells who made a ban is its reason; a source left out stays here.
 func TestPlanSources(t *testing.T) {
 	bans := []state.Ban{

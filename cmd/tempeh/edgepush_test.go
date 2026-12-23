@@ -166,10 +166,19 @@ func TestLogEdgePush(t *testing.T) {
 	fastly := *on
 	fastly.EdgePush.Cloudflare = config.EdgePushCloudflare{}
 	fastly.EdgePush.Fastly, fastly.EdgePush.MaxEntries = config.EdgePushFastly{ACLID: "acl", Token: "s3cret"}, 1001
+	const set = "ipset/tempeh/a1b2c3d4-5678-90ab-cdef-111111111111"
+	cloudfront, balancer := *on, *behind("require: true")
+	cloudfront.EdgePush.Cloudflare, balancer.EdgePush.Cloudflare = config.EdgePushCloudflare{}, config.EdgePushCloudflare{}
+	cloudfront.EdgePush.AWSWAF = config.EdgePushAWSWAF{IPv4Set: "arn:aws:wafv2:us-east-1:123456789012:global/" + set, Token: "s3cret"}
+	cloudfront.EdgePush.MaxEntries = 10_001
+	balancer.EdgePush.AWSWAF = config.EdgePushAWSWAF{IPv4Set: "arn:aws:wafv2:eu-central-1:123456789012:regional/" + set}
+	alone := *on
+	alone.EdgePush.Cloudflare, alone.EdgePush.AWSWAF = config.EdgePushCloudflare{}, balancer.EdgePush.AWSWAF
 	for i, c := range []struct {
 		was, now *config.Config
 		want     string
-	}{{nil, off, ""}, {off, off, ""}, {nil, on, "does not name cloudflare"}, {on, on, ""}, {off, on, "mode=dry_run"}, {on, off, "is off"},
+	}{{nil, &cloudfront, "provider=aws_waf list=tempeh/a1b2c3d4"}, {nil, &cloudfront, "AWS WAF takes 10000 entries in an IP set"}, {nil, &cloudfront, "does not name cloudfront. With no CloudFront in front"},
+		{nil, &balancer, "Behind cloudflare it sees that CDN's addresses"}, {nil, &alone, "provider=aws_waf"}, {nil, off, ""}, {off, off, ""}, {nil, on, "does not name cloudflare"}, {on, on, ""}, {off, on, "mode=dry_run"}, {on, off, "is off"},
 		{on, &kept, "nobody is told"}, {on, &kept, "kept in Redis alone"}, {on, &kept, "Cloudflare takes 10000 entries in all lists"}, {on, &silent, "nobody is told"},
 		{nil, &fastly, "provider=fastly list=acl"}, {nil, &fastly, "Fastly takes 1000 entries in an ACL"}, {nil, &fastly, "does not name fastly"},
 		{nil, behind(""), forged}, {nil, behind("require: false"), forged}, {nil, person, "mode=dry_run"}, {on, &told, "mode=on"}} {
@@ -183,6 +192,10 @@ func TestLogEdgePush(t *testing.T) {
 		if strings.Contains(out.String(), not) {
 			t.Errorf("%s: %q", not, out.String())
 		}
+	}
+	out.Reset()
+	if logEdgePush(log, nil, &alone, &alone, notify.Options{}); strings.Contains(out.String(), "WARN") {
+		t.Errorf("a load balancer with nothing in front: %s", &out)
 	}
 	out.Reset()
 	proven := behind("require: true")
@@ -288,6 +301,7 @@ func TestEdgePushNotes(t *testing.T) {
 		"nothing is taken off the list since":                        {Removals: &edgepush.Writes{Error: "no", Since: now, Next: now}},
 		"no ban is added to the list since":                          {Adds: &edgepush.Writes{Error: "no", Since: now, Next: now}},
 		"Cloudflare has not finished a change":                       {Provider: "cloudflare", Open: &edgepush.Operation{Since: now}},
+		"the rule that uses the list at AWS WAF":                     {Look: &edgepush.Check{CDN: "aws_waf", List: "x", Overdue: 3, Oldest: now}},
 		"the rule that uses the list at Fastly":                      {Look: &edgepush.Check{CDN: "fastly", List: "x", Overdue: 3, Oldest: now}},
 		"the rule that uses the list at the CDN":                     {Look: &edgepush.Check{CDN: "\x1b[2J", List: "x", Overdue: 3, Oldest: now}},
 		"a keeps the list with other settings":                       {Differs: true, Look: good},

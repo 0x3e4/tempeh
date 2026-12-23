@@ -2909,6 +2909,7 @@ self.tempehText = {
   "the CDN does not prove its clients (proxy_proof)": "das CDN weist seine Clients nicht nach (proxy_proof)",
   "inside another ban": "in einer anderen Sperre enthalten",
   "one of many in the same IPv6 /48": "eine von vielen im selben IPv6-/48",
+  "IPv6, which no set is named for (ipv6_set)": "IPv6, wofür kein Set genannt ist (ipv6_set)",
   "the list is full": "die Liste ist voll",
   "held back": "zurückgehalten",
   "would be listed": "käme auf die Liste",

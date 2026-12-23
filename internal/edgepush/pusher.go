@@ -2,6 +2,7 @@ package edgepush
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,9 +73,10 @@ type Check struct {
 	ID      string    `json:"id,omitempty"`      // the list's
 	List    string    `json:"list,omitempty"`    // its name
 	Entries int       `json:"entries"`           // of this tempeh's on it, as it was last read and changed since
+	V6      int       `json:"v6,omitempty"`      // those of them in the second of AWS's sets; not in a Report
 	Error   string    `json:"error,omitempty"`   // why the list cannot be used
 	Example string    `json:"example,omitempty"` // an entry tempeh did not make, if that is why; not with NoAddress
-	Blind   bool      `json:"blind,omitempty"`   // nothing of it could be read
+	Blind   bool      `json:"blind,omitempty"`   // it could not be read, or of AWS's sets not one that may hold some
 	Since   time.Time `json:"since,omitzero"`    // since when it cannot
 	Add     int       `json:"add"`               // bans the list is to get
 	Remove  int       `json:"remove"`            // entries that are to go from it
@@ -83,6 +86,56 @@ type Check struct {
 	Overdue int       `json:"overdue"`
 	Oldest  time.Time `json:"oldest,omitzero"`
 	Known   *Known    `json:"known,omitempty"` // for the other workers; not in a Report
+}
+
+// holds notes the entries on the list l; missed is how many there were on those
+// of AWS's sets that cannot be read (Listing).
+func (c *Check) holds(l List, entries []Listed, missed map[string]int) {
+	at := map[string]int{}
+	for _, e := range entries {
+		at[e.set]++
+	}
+	for id, n := range missed {
+		at[id] = max(at[id], n)
+	}
+	c.Entries, c.V6 = 0, 0
+	for id, n := range at {
+		if c.Entries += n; id != "" && id != l.lists()[0] {
+			c.V6 += n
+		}
+	}
+}
+
+// at is what c says of the list with this id. A look at two sets of AWS's
+// says it of each.
+func (c Check) at(id string) (Check, bool) {
+	if c.ID == id {
+		return c, true
+	}
+	v4, v6, both := strings.Cut(c.ID, ",")
+	if !both || id != v4 && id != v6 {
+		return Check{}, false
+	}
+	n := c.V6
+	if id == v4 {
+		n = c.Entries - c.V6
+	}
+	return Check{Of: c.Of, Checked: c.Checked, Next: c.Next, Node: c.Node, ID: id, List: nameOfSet(id), Entries: n, Error: c.Error, Blind: c.Blind, Since: c.Since}, true
+}
+
+// lastAt is the last of the looks that says something of the list with this
+// id, one at that list alone first.
+func lastAt(id string, looks []Check) (last Check) {
+	for _, c := range looks {
+		part, ok := c.at(id)
+		switch {
+		case c.ID == id:
+			return c
+		case ok && !part.Checked.Before(last.Checked):
+			last = part
+		}
+	}
+	return last
 }
 
 // Known is which of the bans for the list are on it, as it was last read and
@@ -365,7 +418,7 @@ func (p *Pusher) old(o *Options) []target {
 	for _, l := range p.Lists.Lists() {
 		t := target{List: List{CDN: l.CDN, Account: l.Account, ID: l.List}}
 		if l.CDN == o.List.CDN && l.Account == o.List.Account {
-			if t.Token = o.List.Token; l.List == o.List.ID && o.Mode == ModeOn {
+			if t.Token = o.List.Token; o.Mode == ModeOn && slices.Contains(o.List.lists(), l.List) {
 				continue
 			}
 		}
@@ -392,16 +445,11 @@ func (p *Pusher) Report(all bool) Report {
 	look := p.lastOf(o)
 	known := look.Known
 	for _, t := range old {
-		c := Check{ID: t.ID}
-		for _, known := range append(slices.Clone(rec.Old), rec.Check) {
-			if known.ID == t.ID {
-				c = known
-				break
-			}
-		}
-		c.Known, c.CDN = nil, t.CDN
+		c := lastAt(t.ID, append(slices.Clone(rec.Old), rec.Check))
+		c.ID, c.List = t.ID, cmp.Or(c.List, t.name())
+		c.Known, c.V6, c.CDN = nil, 0, t.CDN
 		if c.Of = ""; t.Token == "" && !rep.EmptyFrom.IsZero() && c.Error == "" {
-			c.Error = "edge_push." + t.CDN + " has no token for it"
+			c.Error = "edge_push." + t.CDN + " has no " + CDNs[t.CDN].Key + " for it"
 		}
 		rep.Old = append(rep.Old, c)
 	}
@@ -420,7 +468,7 @@ func (p *Pusher) Report(all bool) Report {
 		if look.Of = ""; o.NoAddress { // set since
 			look.Example = ""
 		}
-		look.Known, look.CDN = nil, o.List.CDN
+		look.Known, look.V6, look.CDN = nil, 0, o.List.CDN
 		rep.Look = &look
 	}
 	rep.Differs = p.differ(o, &rec)
@@ -660,13 +708,13 @@ func (p *Pusher) see(ctx context.Context, o *Options, t target, was Check, each 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	now := p.now().UTC()
-	c := Check{Of: o.of(), Checked: now, Node: p.Node, ID: t.ID, List: was.List, Next: now.Add(o.Resync)}
+	c := Check{Of: o.of(), Checked: now, Node: p.Node, ID: t.ID, List: cmp.Or(was.List, t.name()), Next: now.Add(o.Resync)}
 	l, err := p.Client.Read(ctx, t.List, each)
 	c.Blind = l == nil
 	var refused *APIError
 	if there := !errors.As(err, &refused) || !refused.Gone; there {
 		if c.Blind {
-			c.Entries = was.Entries // for all that is known they are still there
+			c.Entries, c.V6 = was.Entries, was.V6 // for all that is known they are still there
 		}
 		if t.keep {
 			c.Known = was.Known // until it is read
@@ -677,15 +725,29 @@ func (p *Pusher) see(ctx context.Context, o *Options, t target, was Check, each 
 		ids := p.Lists.IDs()
 		others, over := 0, 0
 		l.Entries = slices.DeleteFunc(l.Entries, func(e Listed) bool {
-			if slices.Contains(ids, e.Of) {
+			switch {
+			case slices.Contains(ids, e.Of):
 				return false
+			// A set of AWS's that lost its mark, as when Terraform writes its
+			// description: tempeh wrote down that it saw it there. That it was
+			// about to fill the set is not enough: who knows who did.
+			case e.Of == "" && p.Lists.Filled(state.EdgeList{CDN: t.CDN, Account: t.Account, List: e.set}):
+				return false
+			case e.Of == "":
+				l.found("", e.Prefix.String(), netip.Prefix{}, false, "")
+				return true
 			}
 			if others++; e.ended(now) {
 				over++
 			}
 			return true
 		})
-		if c.Entries = len(l.Entries); l.Name != "" {
+		for id := range l.missed { // what they hold is not known to have gone
+			part, _ := was.at(id)
+			l.missed[id] = part.Entries
+			c.Blind = c.Blind || part.Entries > 0 || slices.Contains(p.Lists.Lists(), state.EdgeList{CDN: t.CDN, Account: t.Account, List: id})
+		}
+		if c.holds(t.List, l.Entries, l.missed); l.Name != "" {
 			c.List = l.Name
 		} else if c.List == "" {
 			c.List = t.ID
@@ -698,7 +760,11 @@ func (p *Pusher) see(ctx context.Context, o *Options, t target, was Check, each 
 			}
 			wrong = errors.New("the list " + c.List + " holds entries tempeh did not make: give tempeh a list of its own, empty and in no rule that lets clients in")
 		case others > 0:
-			wrong = fmt.Errorf("the list %s holds %d entries of another tempeh's, %d of them of bans that are over: give each tempeh a list of its own, or, if they are left over from this one, empty the list at %s", c.List, others, over, NameOf(t.CDN))
+			ended := fmt.Sprintf(", %d of them of bans that are over", over)
+			if t.CDN == AWSWAF { // which does not say
+				ended = ""
+			}
+			wrong = fmt.Errorf("the list %s holds %d entries of another tempeh's%s: give each tempeh a list of its own, or, if they are left over from this one, empty the list at %s", c.List, others, ended, NameOf(t.CDN))
 		case l.Unfit != "":
 			wrong = errors.New("the list " + c.List + " " + l.Unfit)
 		}

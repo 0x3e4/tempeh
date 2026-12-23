@@ -2,8 +2,8 @@
 
 Behind a CDN, a banned client still reaches you: the CDN passes its
 requests on, and tempeh refuses each one. `edge_push` hands the bans of
-addresses on to a list at Cloudflare or Fastly, and a rule there refuses them at
-its edge.
+addresses on to a list at Cloudflare, Fastly or AWS WAF, and a rule there refuses
+them at its edge. AWS WAF does it for CloudFront and for load balancers.
 
 It takes load off your server and your line. It protects nothing more: every
 ban holds in tempeh too, whatever becomes of the list.
@@ -28,8 +28,9 @@ edge_push:
     token_file: /run/secrets/cloudflare-lists
 ```
 
-At Fastly it is `fastly` in place of `cloudflare`, see
-[below](#setting-it-up-at-fastly). tempeh keeps one list, at one CDN.
+In place of `cloudflare` it is `fastly` [at Fastly](#setting-it-up-at-fastly) and
+`aws_waf` [at AWS WAF](#setting-it-up-at-aws-waf). tempeh keeps one list, at one
+CDN.
 
 A reload takes changes up. The settings are only in tempeh.yaml: neither
 the dashboard nor a restored snapshot changes which list refuses clients.
@@ -102,10 +103,92 @@ curl -H "Fastly-Key: $(cat fastly-acl)" \
 
 Then [look at it](#a-look-before-anything-is-written).
 
+## Setting it up at AWS WAF
+
+AWS WAF keeps IPv4 and IPv6 addresses in an IP set each. tempeh takes both
+together for its one list.
+
+```yaml
+trusted_proxies: [cloudfront]
+edge_push:
+  mode: dry_run
+  aws_waf:
+    ipv4_set: arn:aws:wafv2:us-east-1:123456789012:global/ipset/tempeh-v4/a1b2c3d4-5678-90ab-cdef-111111111111
+    ipv6_set: arn:aws:wafv2:us-east-1:123456789012:global/ipset/tempeh-v6/a1b2c3d4-5678-90ab-cdef-222222222222
+    credentials_file: /run/secrets/aws-waf
+```
+
+1. **Two IP sets for tempeh alone.** In AWS WAF under *IP sets*, *Create IP set*,
+   make one for IPv4 and one for IPv6, with `tempeh` in both names and no
+   address in them. Their region is *Global (CloudFront)*, or that of your [load
+   balancer](#a-load-balancer-without-cloudfront). If your site has no IPv6, leave
+   `ipv6_set` out: bans of such addresses then stay in tempeh, as `no_ipv6`.
+2. **Their ARNs.** AWS's command line shows them, with a login of your own:
+   `aws wafv2 list-ip-sets --scope CLOUDFRONT --region us-east-1`, or
+   `--scope REGIONAL` with your region.
+3. **A key for these two.** Create an IAM user with the policy below and nothing
+   else, and an access key for it. A dry run does without `wafv2:UpdateIPSet`.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["wafv2:GetIPSet", "wafv2:UpdateIPSet"],
+    "Resource": ["<the ARN for IPv4>", "<the ARN for IPv6>"],
+    "Condition": {"IpAddress": {"aws:SourceIp": ["203.0.113.7/32"]}}
+  }]
+}
+```
+
+The condition lets the key work only from the public addresses your servers are
+seen with. tempeh asks AWS straight from there: not by an HTTP proxy, nor by a
+VPC endpoint with private addresses.
+
+The key goes into the file `credentials_file` names, as AWS's own tools keep it:
+
+```ini
+[default]
+aws_access_key_id = AKIAIOSFODNN7EXAMPLE
+aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+```
+
+A temporary key has an `aws_session_token` too. tempeh reads the file when it
+starts and on reload, so reload it with each new key. In a container, write into
+the file that is there: one put in its place shows only after a restart. tempeh
+does not fetch the key of an EC2, ECS or EKS role itself.
+
+> [!WARNING]
+> Both sets are tempeh's as a whole: an address in them has no comment to know
+> it by. tempeh takes out whatever someone else adds. For addresses you block by
+> hand, make a set of your own.
+
+tempeh takes over only an empty set, and marks it as its own in the
+description. A set with addresses in it that never had this mark stays as it is.
+If Terraform made the sets, give them
+`lifecycle { ignore_changes = [addresses, description] }`, or it empties them
+each time it runs.
+
+The console shows the addresses alone. Which ban each is for says `tempeh ctl
+edge-push`.
+
+Then [look at it](#a-look-before-anything-is-written).
+
+### A load balancer without CloudFront
+
+Take IP sets of the load balancer's own region (`regional` in the ARN), and put
+its addresses into `trusted_proxies`. It needs no `proxy_proof`: another AWS
+account cannot send requests through your load balancer, as it can through
+CloudFront.
+
+With a CDN in front of the load balancer, the web ACL there sees the CDN's
+addresses. Block at the CDN then: for CloudFront with global sets.
+
 ## A look before anything is written
 
-Behind either CDN, [`./setup.sh`](behind-a-cdn.md#with-setupsh) asks for the ids
-and the token, and writes the settings as a dry run. Then:
+Behind Cloudflare, Fastly and CloudFront,
+[`./setup.sh`](behind-a-cdn.md#with-setupsh) asks for the ids and the token or
+key, and writes the settings as a dry run. Then:
 
 ```sh
 tempeh ctl edge-push        # the bans for the list, those held back, how the list is
@@ -118,7 +201,8 @@ it does within a minute of one.
 tempeh uses a list only if every entry on it is its own. It knows them by
 their comment, `tempeh 1a2b3c4d ban 3f9a… until 2027-01-02T12:00:00Z`, where
 `1a2b3c4d` stands for this tempeh. So an allow list named by mistake is
-refused, and so is one another tempeh uses: give each its own. Make sure
+refused, and so is one another tempeh uses: give each its own. At AWS WAF it goes
+by the [mark of the set](#setting-it-up-at-aws-waf) instead. Make sure
 that no rule which lets clients in (*Skip*, *Allow*, or VCL that does) uses the
 list.
 
@@ -164,6 +248,32 @@ The first two conditions matter with shielding: at the shield, `client.ip` is
 Fastly's own address. Do not compare `Fastly-Client-IP`, which a client can
 send itself.
 
+### The rule at AWS WAF
+
+In the web ACL in front of your site, add a rule that matches requests from an
+address in one of the two sets. In the rule's JSON that is:
+
+```json
+{
+  "Name": "tempeh",
+  "Priority": 0,
+  "Statement": {"OrStatement": {"Statements": [
+    {"IPSetReferenceStatement": {"ARN": "<the ARN for IPv4>"}},
+    {"IPSetReferenceStatement": {"ARN": "<the ARN for IPv6>"}}
+  ]}},
+  "Action": {"Count": {}},
+  "VisibilityConfig": {"SampledRequestsEnabled": true, "CloudWatchMetricsEnabled": true, "MetricName": "tempeh"}
+}
+```
+
+With one set alone, its `IPSetReferenceStatement` is the whole `Statement`. Put
+the rule before those that allow requests, as AWS WAF stops at the first that
+does.
+
+`Count` refuses nobody and shows whom the rule would meet. Then take `Block`, or
+`Challenge` or `CAPTCHA`, with which a person who is in a set too long still gets
+through. AWS charges extra for these two.
+
 ## What is handed on
 
 Bans of an address or a range, whoever made them. tempeh cannot let back
@@ -178,10 +288,11 @@ in whom it never sees, so these stay in tempeh, where they hold as ever:
 | `not_public` | is of a private or reserved address |
 | `protected` | touches one of `trusted_proxies`, a CDN tempeh knows, `never`, `kernel.never_escalate` or `dashboard.mcp.allow_from` |
 | `signed_in` | touches an address the dashboard was used from in the last 24 hours |
+| `no_ipv6` | is of IPv6 addresses, and `edge_push.aws_waf` names no `ipv6_set` |
 | `unproven` | was not made by a person, and [someone else may have named its address](#bans-without-a-proof) |
 | `covered` | is inside another ban that lasts as long and comes first |
 | `crowded` | is one of tempeh's own, and eight others in the same IPv6 /48 are for the list already |
-| `full` | is beyond `max_entries` |
+| `full` | is beyond `max_entries`, or finds its IP set of AWS's with 10,000 in it |
 
 When there is no room for all, bans a person made come first, then those
 of [MCP clients](mcp-access-to-tempeh.md#mcp-access-to-tempeh), then
@@ -255,6 +366,11 @@ counts only once the list shows it.
 An entry's comment may name an older ban of the same address, or its end.
 What counts is the ban in tempeh, not the comment.
 
+At AWS WAF a change replaces the whole set. AWS makes it only if nobody changed
+the set since tempeh read it, so nothing is written over unseen. It then takes
+from seconds to a few minutes until the change holds everywhere, though the set
+shows it at once.
+
 While [everyone is let in](cli.md) by a bypass, no ban is added. Those on the
 list stay refused at the CDN: to let them in too, switch off the rule there.
 
@@ -270,6 +386,9 @@ Fastly allows a user or an automation token 1000 changes in an hour, and says
 when the hour is over. tempeh makes far fewer, but every other tool with the
 same token counts too: give tempeh its own.
 
+AWS WAF takes one change in a second from the whole account, and tempeh keeps to
+that. It names no limit for an hour or a day.
+
 While it lasts, people whose ban is over stay refused at the CDN. tempeh
 then adds nobody else, so that no more people are caught by it later. After 15
 minutes it [sends an alert](alerts-apprise.md#alerts-apprise) of the kind `edge_push`,
@@ -277,7 +396,8 @@ and again each day.
 
 **To let these people in at once, switch off the rule** that uses the list. At
 Cloudflare that is no change to a list, so the throttle does not reach it. At
-Fastly, activate a version without the snippet, or the one before it.
+Fastly, activate a version without the snippet, or the one before it. At AWS WAF,
+set the rule to `Count`.
 
 If you cannot accept that risk, raise `min_ttl`: fewer and longer bans mean
 fewer changes. At Cloudflare, *Managed Challenge* in the rule helps too. Never
@@ -297,15 +417,17 @@ off, and ten minutes after the last one kept it otherwise: with several
 workers, another may still have it on. `mode: dry_run` empties the list as
 well.
 
-Do the same before you name a list at another CDN, of another account or
-another service, and before you go back to 0.54.0 or older, which does not start
-with `mode: on`. Another list of the same account or service can be named at any
-time: tempeh empties the old one.
+Do the same before you name a list at another CDN, of another account,
+service, region or scope, and before you go back to 0.54.0 or older, which does not start
+with `mode: on`. Any other list can be named at any time: tempeh empties the old
+one. At AWS WAF the key's policy has to name the old set too until then.
 
 Delete a Fastly service only after that. A service its token does not see looks
 to tempeh just like a deleted one, so tempeh goes on naming its list.
 
-If tempeh is gone and its entries are not, delete the rule, then the list.
+If tempeh is gone and its entries are not, delete the rule, then the list or the
+IP sets. Do not fill them with addresses of your own: a tempeh that comes back
+takes them for its own.
 
 ## Settings
 
@@ -313,10 +435,11 @@ If tempeh is gone and its entries are not, delete the rule, then the list.
 | --- | --- | --- |
 | `mode` | `off` | `dry_run` reads the list and shows what it would hold; `on` keeps it so |
 | `cloudflare` | | `account_id`, `list_id`, `token_file` |
-| `fastly` | | `service_id`, `acl_id`, `token_file`; one of the two, not both |
+| `fastly` | | `service_id`, `acl_id`, `token_file` |
+| `aws_waf` | | `ipv4_set`, `ipv6_set` (may be left out), `credentials_file`; one of the three CDNs, not several |
 | `sources` | all four | `manual`: made by a person, a confirmed proposal too; `mcp`: by an MCP client itself; `offender`: [repeat offenders](how-a-decision-is-made.md#repeat-offenders); `canary`: the [agent canary](ai-bots-and-agents.md#the-agent-canary) |
 | `min_ttl` | `30m` | shorter bans stay here; 1m to 720h |
-| `max_entries` | by the CDN | `5000` at Cloudflare, whose Free plan takes 10,000 in all; `1000` at Fastly, as many as an ACL has room for; 1 to 50000 |
+| `max_entries` | by the CDN | `5000` at Cloudflare, whose Free plan takes 10,000 in all; `1000` at Fastly, as many as an ACL has room for; `5000` at AWS WAF, where each IP set takes 10,000; 1 to 50000 |
 | `max_adds_per_hour` | `500` | 1 to 5000; the last tenth is kept for bans a person made |
 | `never` | | addresses and ranges that are never handed on |
 | `resync` | `15m` | how often the list is read; 5m to 24h, with `mode: on` at most 1h |
@@ -340,5 +463,5 @@ entries that should have been gone for ten minutes.
 `privacy.addresses: pseudonymize` and `edge_push` go together. A ban
 always keeps its address, as blocking needs it. With `mode: on` the banned
 addresses go to the CDN, with the ban's id and its end, never with its
-reason; in a dry run none leaves tempeh. When the list holds an entry tempeh
+reason, and to AWS WAF the addresses alone; in a dry run none leaves tempeh. When the list holds an entry tempeh
 did not make, tempeh then does not say which.

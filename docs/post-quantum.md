@@ -40,7 +40,7 @@ it can. The *status* page lists each connection that carries data, under
 | lookup | client addresses asked of GreyNoise, AbuseIPDB and the other lookups |
 | AbuseIPDB reports | the attacks reported |
 | alerts | what goes to Apprise |
-| bans at the CDN | the list `edge_push` keeps at Cloudflare or Fastly |
+| bans at the CDN | the list `edge_push` keeps at Cloudflare, Fastly or AWS WAF |
 
 A classical one is marked: its traffic could be recorded now and read
 later. Mostly the fix is on the other side: a newer nginx or HAProxy

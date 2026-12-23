@@ -36,6 +36,12 @@ type Rules struct {
 	// made are handed on.
 	Unproven []string
 	Proven   time.Time
+	// Room is how many IPv4 addresses the list takes, and as many IPv6 ones;
+	// 0: MaxEntries alone counts.
+	Room int
+	// NoIPv6: the list takes no IPv6 addresses. AWS keeps them in a set of
+	// their own, and none is named.
+	NoIPv6 bool
 	// Listed is what the CDN's list holds already, as last read: with no
 	// room for all, a new ban does not push out one that is as good.
 	Listed map[netip.Prefix]bool
@@ -73,6 +79,7 @@ const (
 	WhyNotPublic = "not_public" // not on the internet in every address
 	WhyProtected = "protected"  // touches what must never be refused (Rules.Protected)
 	WhySignedIn  = "signed_in"  // someone signed in to the dashboard from there
+	WhyNoIPv6    = "no_ipv6"    // of IPv6 addresses, for which no list is named (Rules.NoIPv6)
 	WhyUnproven  = "unproven"   // no person made it, and someone else may have named its client (Rules.Unproven)
 	WhyCovered   = "covered"    // another ban, which comes first, holds the same addresses for as long
 	WhyCrowded   = "crowded"    // beyond maxNear bans of tempeh's own in one IPv6 /48
@@ -80,7 +87,7 @@ const (
 )
 
 // Whys are the reasons above, for what counts by them.
-var Whys = []string{WhyNoAddress, WhySource, WhyShort, WhyWide, WhyNotPublic, WhyProtected, WhySignedIn, WhyUnproven, WhyCovered, WhyCrowded, WhyFull}
+var Whys = []string{WhyNoAddress, WhySource, WhyShort, WhyWide, WhyNotPublic, WhyProtected, WhySignedIn, WhyNoIPv6, WhyUnproven, WhyCovered, WhyCrowded, WhyFull}
 
 // maxNear is how many bans tempeh made by itself in one IPv6 /48 go to the
 // list. One machine can have as many addresses as it likes there and get each
@@ -130,6 +137,8 @@ func Plan(bans []state.Ban, r Rules) ([]Entry, []Held) {
 			hold(ban, WhyProtected)
 		case signedIn.overlap(p):
 			hold(ban, WhySignedIn)
+		case r.NoIPv6 && !p.Addr().Is4():
+			hold(ban, WhyNoIPv6)
 		case r.unproven(ban, source): // the last: what else holds it back does so when it is proven, too
 			hold(ban, WhyUnproven)
 		default:
@@ -150,7 +159,7 @@ func Plan(bans []state.Ban, r Rules) ([]Entry, []Held) {
 	}
 
 	entries := []Entry{}
-	near := map[netip.Prefix]int{}
+	near, of := map[netip.Prefix]int{}, map[bool]int{} // of: by whether it is IPv4
 	for _, e := range slices.SortedFunc(maps.Values(one), first) {
 		var network netip.Prefix // to count by, if to be counted
 		if e.rank == rankOwn && !e.Prefix.Addr().Is4() && e.Prefix.Bits() >= 48 {
@@ -161,10 +170,11 @@ func Plan(bans []state.Ban, r Rules) ([]Entry, []Held) {
 			drop(e, WhyCovered)
 		case network.IsValid() && near[network] >= maxNear:
 			drop(e, WhyCrowded)
-		case len(entries) >= r.MaxEntries:
+		case len(entries) >= r.MaxEntries, r.Room > 0 && of[e.Prefix.Addr().Is4()] >= r.Room:
 			drop(e, WhyFull)
 		default:
 			near[network]++
+			of[e.Prefix.Addr().Is4()]++
 			entries = append(entries, e)
 		}
 	}

@@ -52,6 +52,8 @@ func TestEdgeLists(t *testing.T) {
 func TestEdgeListsValid(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "edge-push-lists.json")
 	bad := []string{"id 1a2b3c4", "id 1A2B3C4D", "list " + listA.Account, "list " + listA.Account + " ../../zones", "list  " + listA.List, ""}
+	const set = " aws:us-east-1:123456789012:global tempeh-v4/a1b2c3d4-5678-90ab-cdef-111111111111"
+	bad = append(bad, "list aws_waf"+set+",tempeh-v6/a1b2c3d4-5678-90ab-cdef-222222222222", "list aws_waf"+strings.Replace(set, "us-east-1", "example.com/", 1), "list aws_waf"+strings.Replace(set, "global", "all", 1))
 	text := `{"id 1a2b3c4d":{"at":"2026-12-22T10:00:00Z"},"id 0a2b3c4d":{"at":"2026-12-22T10:00:00Z"}`
 	for _, k := range bad {
 		text += `,"` + k + `":{"at":"2026-12-22T10:00:00Z"}`
@@ -65,6 +67,64 @@ func TestEdgeListsValid(t *testing.T) {
 	}
 	if id, err := e.ID(); err != nil || id != "0a2b3c4d" {
 		t.Fatalf("%q, %v", id, err)
+	}
+}
+
+// What is written down of each CDN's lists is there after a restart.
+func TestEdgeListsKept(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "edge-push-lists.json")
+	e, err := NewEdgeLists(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []EdgeList{listA,
+		{"aws_waf", "aws-us-gov:us-gov-west-1:123456789012:regional", "Tempeh_1-b/a1b2c3d4-5678-90ab-cdef-111111111111"},
+		{"aws_waf", "aws:us-east-1:123456789012:global", "tempeh/a1b2c3d4-5678-90ab-cdef-111111111111"},
+		{"fastly", "SU1Z0isxPaozGVKXdv0eY", "6tUXdegLTf5BCig0zGFrU3"}}
+	for _, l := range want {
+		if err := e.Keep(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e, err = NewEdgeLists(file); err != nil || !slices.Equal(e.Lists(), want) {
+		t.Fatalf("%+v, %v", e.Lists(), err)
+	}
+}
+
+// That a list was seen to be tempeh's lasts, and outdoes that it may be, also
+// where the others have the table already.
+func TestEdgeListsFilled(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "lists.json")
+	e, err := NewEdgeLists(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := EdgeList{CDN: "aws_waf", Account: "aws:us-east-1:123456789012:global", List: "tempeh-v4/a1b2c3d4-5678-90ab-cdef-111111111111"}
+	b := a
+	b.List = "tempeh-v6/a1b2c3d4-5678-90ab-cdef-111111111111"
+	if err := e.Keep(a); err != nil || e.Filled(a) || (*EdgeLists)(nil).Filled(a) {
+		t.Fatalf("%v, %v", err, e.Filled(a))
+	}
+	at := e.r.Snapshot()[a.key()].At
+	for _, l := range []EdgeList{a, b, a} {
+		if err := e.Fill(l); err != nil || !e.Filled(l) {
+			t.Fatal(l, err)
+		}
+	}
+	if err := e.Keep(a); err != nil || !e.Filled(a) || !e.r.Snapshot()[a.key()].At.Equal(at) || len(e.Lists()) != 2 {
+		t.Fatalf("%v, %+v", err, e.r.Snapshot())
+	}
+	if again, err := NewEdgeLists(file); err != nil || !again.Filled(a) || !again.Filled(b) {
+		t.Fatalf("%v, %+v", err, again.r.Snapshot())
+	}
+	// In Redis it was only written down that it may be.
+	st := &memStore{m: map[string]string{}}
+	other, _ := NewEdgeLists("")
+	if err := errors.Join(other.Share(st), other.Keep(a), e.Share(st)); err != nil || !e.Filled(a) || !e.Filled(b) {
+		t.Fatalf("%v, %+v", err, e.r.Snapshot())
+	}
+	if err := e.Drop(a); err != nil || e.Filled(a) {
+		t.Fatal(err)
 	}
 }
 

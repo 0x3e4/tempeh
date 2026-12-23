@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/cluster"
@@ -177,17 +178,25 @@ func logEdgePush(log *slog.Logger, was, cfg, start *config.Config, n notify.Opti
 	if e.MaxEntries > cdn.Room {
 		log.Warn(fmt.Sprintf("edge_push: %s takes %d entries %s", cdn.Name, cdn.Room, cdn.RoomIn), "max_entries", e.MaxEntries)
 	}
+	proxy, in := e.List().Proxy(), start.NamedProxies()
+	if proxy == "" && len(in) > 0 { // a load balancer of AWS's
+		log.Warn("edge_push: the IP sets are for a load balancer (regional). Behind " + strings.Join(in, ", ") + " it sees that CDN's addresses: a rule there blocks nobody unless it goes by the header X-Forwarded-For. For CloudFront take sets of its own scope (global)")
+	}
 	// trusted_proxies and proxy_proof are as the start has them.
 	automatic := slices.ContainsFunc(e.Sources, func(s string) bool { return s != state.FromPerson })
 	if cdns := start.UnprovenProxies(); len(cdns) > 0 {
 		if automatic {
 			log.Warn("edge_push: only bans a person made are handed on: " + unprovenCDNs(cdns))
 		}
-	} else if slices.Contains(start.NamedProxies(), e.CDN()) {
+	} else if proxy == "" || slices.Contains(in, proxy) {
 		return
 	} else if e.CDN() == edgepush.Cloudflare {
 		log.Warn("edge_push: trusted_proxies does not name cloudflare. Behind a Cloudflare Tunnel that is right. Behind a proxy of your own that reads the visitor from Cloudflare's headers, anyone with a Cloudflare account can get someone else banned: set sources: [manual]. With no Cloudflare in front the list blocks nobody")
 	} else {
-		log.Warn(fmt.Sprintf("edge_push: trusted_proxies does not name %s. With no %s in front the list blocks nobody. Behind a proxy of your own that reads the visitor from %s's headers, anyone with an account there can get someone else banned: set sources: [manual]", e.CDN(), cdn.Name, cdn.Name))
+		name := cdn.Name
+		if e.CDN() == edgepush.AWSWAF {
+			name = "CloudFront"
+		}
+		log.Warn(fmt.Sprintf("edge_push: trusted_proxies does not name %s. With no %s in front the list blocks nobody. Behind a proxy of your own that reads the visitor from %s's headers, anyone with an account there can get someone else banned: set sources: [manual]", proxy, name, name))
 	}
 }

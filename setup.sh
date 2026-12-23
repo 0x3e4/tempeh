@@ -108,9 +108,10 @@ hidden() {
 }
 
 # edge_at CDN: what a list for tempeh's bans takes there (edge_push): the two
-# ids, how they are written, and the file its token goes to.
+# ids, how they are written, and the file its token goes to. At AWS the list is
+# an IP set, and the other id is that of a second one, for IPv6.
 edge_at() {
-  edge_cdn=$1
+  edge_at=$1 edge_cdn=$1 edge_file_key=token_file edge_token_is=token
   case $1 in
     cloudflare)
       edge_name=Cloudflare edge_of=account edge_is=list
@@ -120,6 +121,23 @@ edge_at() {
       edge_name=Fastly edge_of=service edge_is=ACL
       edge_of_key=service_id edge_key=acl_id edge_pat='[0-9A-Za-z]\{15,40\}'
       edge_file=fastly-acl ;;
+    cloudfront)
+      edge_cdn=aws_waf edge_name="AWS WAF" edge_is="IP set"
+      edge_of_key=ipv6_set edge_key=ipv4_set
+      edge_pat='arn:aws[a-z-]*:wafv2:[a-z0-9-]\{5,40\}:[0-9]\{12\}:[a-z]*/ipset/[0-9A-Za-z_-]*/[0-9a-f-]\{36\}'
+      edge_file=aws-waf edge_file_key=credentials_file edge_token_is=key ;;
+  esac
+}
+
+# edge_names LIST OTHER: what tempeh calls the list: of AWS's IP sets their names,
+# else its id.
+edge_names() {
+  case $1 in
+    arn:*)
+      _n=${1%/*} _n=${_n##*/}
+      _n6=${2%/*} _n6=${_n6##*/}
+      printf '%s' "$_n${_n6:+ + $_n6}" ;;
+    *) printf '%s' "$1" ;;
   esac
 }
 
@@ -130,11 +148,23 @@ edge_id() {
     _id=$(printf '%s' "$_id" | tr -d ' "')
     [ "$edge_cdn" != cloudflare ] || _id=$(printf '%s' "$_id" | tr 'A-F' 'a-f')
     [ -n "$_id" ] || break
-    ! printf '%s' "$_id" | grep -qx "$edge_pat" || break
-    case $edge_cdn in
-      cloudflare) say "That is no id of Cloudflare's: 32 characters, 0-9 and a-f." ;;
-      fastly) say "That is no id of Fastly's: about 22 letters and digits, not a name." ;;
-    esac
+    if printf '%s' "$_id" | grep -qx "$edge_pat"; then
+      case $cdn:$_id in
+        *:"$3") break ;;
+        none:*:global/*) say "That IP set is for CloudFront. A load balancer takes one of its own region." ;;
+        none:*) break ;;
+        *:regional/*) say "That IP set is for load balancers. CloudFront takes one of the scope Global (CloudFront)." ;;
+        *:arn:aws:wafv2:us-east-1:*) break ;;
+        *:arn:aws:*) say "The IP sets for CloudFront are in us-east-1." ;;
+        *) break ;;
+      esac
+    else
+      case $edge_at in
+        cloudflare) say "That is no id of Cloudflare's: 32 characters, 0-9 and a-f." ;;
+        fastly) say "That is no id of Fastly's: about 22 letters and digits, not a name." ;;
+        cloudfront) say "That is no ARN of an IP set: arn:aws:wafv2:us-east-1:<account>:global/ipset/<name>/<id>." ;;
+      esac
+    fi
     [ -z "$defaults$_eof" ] || exit 2
   done
   eval "$1=\$_id"
@@ -146,7 +176,33 @@ edge_had() {
   _f=$(ls -t config/tempeh/tempeh.yaml config/tempeh.yaml 2>/dev/null | head -n 1)
   [ -r "$_f" ] || return 0
   sed -n '/^edge_push:/,/^[a-z]/p' "$_f" | grep -v '^ *#' |
-    sed -n "s/.*[ {]$1: *[\"']\{0,1\}\($2\).*/\1/p" | head -n 1
+    sed -n "s|.*[ {]$1: *[\"']\{0,1\}\($2\).*|\1|p" | head -n 1
+}
+
+# edge_key_new: an access key of AWS's into edge_token, as the file for it is
+# to be; empty: none.
+edge_key_new() {
+  while :; do
+    ask _id "The access key's id (empty: $( [ -s config/$edge_file ] && echo "keep the one in config/$edge_file" || echo "leave it out for now"))" ""
+    _id=$(printf '%s' "$_id" | tr -d ' \t\r')
+    edge_token=
+    [ -n "$_id" ] || return 0
+    if printf '%s' "$_id" | grep -qx 'AKIA[A-Z0-9]\{12,124\}'; then break; fi
+    say "That is no id of an access key: AKIA and 16 letters and digits, all capital."
+    [ -z "$_eof" ] || exit 2
+  done
+  while :; do
+    hidden _secret "Its secret"
+    _secret=$(printf '%s' "$_secret" | tr -d ' \t\r')
+    if printf '%s' "$_secret" | grep -qx '[A-Za-z0-9/+=]\{30,128\}'; then break; fi
+    say "That is no secret of an access key: 40 letters, digits, / and +."
+    [ -z "$_eof" ] || exit 2
+  done
+  edge_token="[default]
+aws_access_key_id = $_id
+aws_secret_access_key = $_secret
+"
+  _secret=
 }
 
 have_docker() { command -v docker >/dev/null 2>&1; }
@@ -277,22 +333,25 @@ edge=n
 edge_mode=dry_run
 edge_token= # a new one; empty: config/$edge_file is there
 edge_had_mode=$(edge_had mode '[a-z_]*')
-for _c in cloudflare fastly; do
+for _c in cloudflare fastly cloudfront; do
   edge_at $_c
   edge_was=$(edge_had $edge_key "$edge_pat")
   edge_had_account=$(edge_had $edge_of_key "$edge_pat")
   [ -z "$edge_was" ] || break
 done
 edge_was_cdn=
-[ -z "$edge_was" ] || edge_was_cdn=$edge_cdn
+[ -z "$edge_was" ] || edge_was_cdn=$edge_at
 edge_was_name=$edge_name
 edge_ask=n
-case $cdn in cloudflare|fastly) edge_ask=y ;; esac
+edge_for=$cdn
+# AWS's load balancers block by IP sets too, with no CDN in front.
+case $cdn$edge_was in none*:regional/*) edge_for=cloudfront ;; esac
+case $edge_for in cloudflare|fastly|cloudfront) edge_ask=y ;; esac
 # tempeh keeps one list: the bans have to be off it before it takes one at
 # another CDN.
-if [ "$edge_ask" = y ] && [ -n "$edge_was" ] && [ "$edge_was_cdn" != "$cdn" ]; then
+if [ "$edge_ask" = y ] && [ -n "$edge_was" ] && [ "$edge_was_cdn" != "$edge_for" ]; then
   say ""
-  say "tempeh.yaml names a list of bans at $edge_was_name: $edge_was. tempeh keeps"
+  say "tempeh.yaml names a list of bans at $edge_was_name: $(edge_names "$edge_was" "$edge_had_account"). tempeh keeps"
   say "one list, and takes its bans off this one before it takes another."
   yesno edge_left "Does \"tempeh ctl status\" still name that list?" y
   if [ "$edge_left" = y ]; then
@@ -303,27 +362,45 @@ if [ "$edge_ask" = y ] && [ -n "$edge_was" ] && [ "$edge_was_cdn" != "$cdn" ]; t
   fi
 fi
 if [ "$edge_ask" = y ]; then
-  edge_at $cdn
+  edge_at $edge_for
   say ""
   say "$edge_name can refuse banned addresses itself: tempeh keeps a list of them there,"
-  case $cdn in
+  case $edge_for in
     cloudflare)
       say "and a rule of yours blocks who is on it. For that you need an empty IP list of"
       say "your account with \"tempeh\" in its name, and an API token that may change lists" ;;
     fastly)
       say "and VCL of yours blocks who is on it. For that you need an empty ACL in the"
       say "service's active version with \"tempeh\" in its name, and an API token for it" ;;
+    cloudfront)
+      say "and a rule of yours in the web ACL blocks who is in it. For that you need an empty"
+      say "IP set for IPv4 with \"tempeh\" in its name, one for IPv6 if your site has IPv6,"
+      say "and an access key that may read and change these two and nothing else" ;;
   esac
   say "(docs/blocking-at-the-cdn.md). It starts as a dry run, which writes nothing."
   yesno edge "Set it up now?" "$( [ -n "$edge_was" ] && [ "$edge_had_mode" != off ] && echo y || echo n)"
   edge_asked=$edge
   if [ "$edge" = y ]; then
-    edge_list=
-    edge_id edge_account "The $edge_of's id (empty: leave it out for now)" "$edge_had_account"
-    [ -z "$edge_account" ] || edge_id edge_list "The $edge_is's id (empty: leave it out for now)" "$edge_was"
+    edge_list= edge_account=
+    if [ "$edge_at" = cloudfront ]; then
+      edge_id edge_list "The ARN of the IP set for IPv4 (empty: leave it out for now)" "$edge_was"
+      [ -z "$edge_list" ] || edge_id edge_account "The ARN of the one for IPv6 (empty: none, and such bans stay in tempeh)" "$edge_had_account"
+      while [ -n "$edge_account" ] && { [ "$edge_account" = "$edge_list" ] || [ "${edge_account%/ipset/*}" != "${edge_list%/ipset/*}" ]; }; do
+        say "Name another set than for IPv4, of the same account, region and scope."
+        [ -z "$defaults$_eof" ] || exit 2
+        edge_id edge_account "The ARN of the one for IPv6 (empty: none)" ""
+      done
+    else
+      edge_id edge_account "The $edge_of's id (empty: leave it out for now)" "$edge_had_account"
+      [ -z "$edge_account" ] || edge_id edge_list "The $edge_is's id (empty: leave it out for now)" "$edge_was"
+    fi
     [ -n "$edge_list" ] || edge=n
   fi
-  while [ "$edge" = y ] && [ -z "$defaults" ]; do
+  if [ "$edge$edge_at" = ycloudfront ] && [ -z "$defaults" ]; then
+    edge_key_new
+    [ -n "$edge_token" ] || [ -s config/$edge_file ] || edge=n
+  fi
+  while [ "$edge" = y ] && [ "$edge_at" != cloudfront ] && [ -z "$defaults" ]; do
     if [ -s config/$edge_file ]; then
       hidden edge_token "The API token (empty: keep the one in config/$edge_file)"
       [ -n "$edge_token" ] || break
@@ -346,7 +423,7 @@ fi
 # the list. Left out, they would stay there, and the CDN would go on refusing.
 if [ "$edge" = n ] && [ -n "$edge_was" ]; then
   edge_at $edge_was_cdn
-  if [ -n "$edge_had_account" ] && [ -s config/$edge_file ]; then
+  if [ -n "$edge_had_account" ] || [ "$edge_at" = cloudfront ] && [ -s config/$edge_file ]; then
     edge=y edge_mode=off edge_account=$edge_had_account edge_list=$edge_was edge_token=
   fi
 fi
@@ -615,7 +692,7 @@ case $cdn_tls in
   http) cdn_how="over HTTP" ;; https) cdn_how="over HTTPS" ;; valid) cdn_how="over HTTPS, certificate checked" ;; *) cdn_how= ;;
 esac
 [ "$cdn" = none ] || say "CDN:           $cdn, $cdn_how$( [ "$lock" = n ] || echo "; nothing round it (origin_lock)")"
-[ "$edge" = n ] || say "Bans at CDN:   $( [ "$edge_mode" = off ] && echo "off; tempeh empties" || echo "a dry run, for") $edge_name's $edge_is $edge_list"
+[ "$edge" = n ] || say "Bans at CDN:   $( [ "$edge_mode" = off ] && echo "off; tempeh empties" || echo "a dry run, for") $edge_name's $edge_is $(edge_names "$edge_list" "$edge_account")"
 say "Load balancer: $lb"
 say "Upstream:      ${upstream:-demo site}"
 [ -z "$extnet" ] || say "Joins network: $extnet"
@@ -737,9 +814,14 @@ if [ "$edge" = y ]; then
     say "edge_push:"
     say "  mode: $edge_mode"
     say "  $edge_cdn:"
-    say "    $edge_of_key: \"$edge_account\""
-    say "    $edge_key: \"$edge_list\""
-    say "    token_file: /run/secrets/$edge_file"
+    if [ "$edge_at" = cloudfront ]; then
+      say "    $edge_key: \"$edge_list\""
+      [ -z "$edge_account" ] || say "    $edge_of_key: \"$edge_account\""
+    else
+      say "    $edge_of_key: \"$edge_account\""
+      say "    $edge_key: \"$edge_list\""
+    fi
+    say "    $edge_file_key: /run/secrets/$edge_file"
   } >> $cfg
 fi
 # The dashboard's docs link goes to the documentation site of its own,
@@ -978,7 +1060,7 @@ keep compose.yml
   [ -z "$certs" ] || say "    - $certs:/certs:ro"
   [ "$proof" = n ] || say "    - ./config/cdn-proof:/run/secrets/cdn-proof:ro # the CDN's proof; setup.sh made it"
   [ "$dash_proof" = n ] || say "    - ./config/dashboard-proof:/run/secrets/dashboard-proof:ro # the login proxy's secret; setup.sh made it"
-  [ "$edge" = n ] || say "    - ./config/$edge_file:/run/secrets/$edge_file:ro # the token for the list of bans (edge_push)"
+  [ "$edge" = n ] || say "    - ./config/$edge_file:/run/secrets/$edge_file:ro # the $edge_token_is for the list of bans (edge_push)"
   say "  read_only: true"
   say "  cap_drop: [ALL]"
   say "  security_opt: [\"no-new-privileges:true\"]"
@@ -1247,8 +1329,8 @@ if [ "$proof" = y ]; then
   [ "$mode" != 3 ] || say "   Check it on every host: one with a secret of its own sees only wrong ones and believes none of $cdn_name's requests."
 fi
 if [ "$edge" = y ] && [ "$edge_mode" = off ]; then
-  next "tempeh takes its bans off $edge_name's $edge_is $edge_list. Until \"tempeh ctl status\""
-  say "   does not name it any more, leave edge_push in $cfg and the token."
+  next "tempeh takes its bans off $edge_name's $edge_is $(edge_names "$edge_list" "$edge_account"). Until \"tempeh ctl status\""
+  say "   does not name it any more, leave edge_push in $cfg and the $edge_token_is."
 elif [ "$edge" = y ]; then
   next "See which bans $edge_name's $edge_is would hold: docker compose exec $first tempeh ctl edge-push"
   say "   Leave the dry run for a day. Then set edge_push.mode to on in $cfg,"
@@ -1263,11 +1345,15 @@ elif [ "$edge" = y ]; then
       say "       error 403 \"Forbidden\";"
       say "     }"
       say "   docs/blocking-at-the-cdn.md says what to know first." ;;
+    aws_waf)
+      say "   reload, and add a rule to the web ACL in front of your site for each of the IP"
+      say "   sets: originates from an IP address in the set, action Block. With Count first"
+      say "   you see whom it would refuse. docs/blocking-at-the-cdn.md says what to know." ;;
   esac
   [ "$edge_had_mode" != on ] || say "   It was on: until you set it so again, tempeh takes its bans off the list."
-  [ "$mode" != 3 ] || say "   On the other hosts give setup.sh the same ids and the same token."
+  [ "$mode" != 3 ] || say "   On the other hosts give setup.sh the same ids and the same $edge_token_is."
 elif [ -n "$edge_was" ]; then
-  next "tempeh.yaml no longer names the list at $edge_was_name, $edge_was: bans still on it stay"
+  next "tempeh.yaml no longer names the list at $edge_was_name, $(edge_names "$edge_was" "$edge_had_account"): bans still on it stay"
   say "   there, and $edge_was_name goes on refusing these people. Switch off the rule that uses"
   say "   it, or empty it (docs/blocking-at-the-cdn.md, \"Turning it off\")."
 fi

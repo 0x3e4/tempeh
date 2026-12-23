@@ -967,9 +967,10 @@ reports:
 # at its edge (docs/blocking-at-the-cdn.md). dry_run reads the list and shows
 # what it would hold (tempeh ctl edge-push); on keeps it so. Whoever is on it
 # never reaches tempeh, and the CDN may put off taking them off again: read the
-# docs first. One list, at one CDN: cloudflare or fastly, not both. Without proxy_proof and require: true for each CDN in
-# trusted_proxies only bans a person made are handed on. Set only here, taken
-# up on reload; on needs state.bans_file or cluster.redis.
+# docs first. One list, at one CDN: cloudflare, fastly or aws_waf. Without
+# proxy_proof and require: true for each CDN in trusted_proxies only bans a
+# person made are handed on. Set only here, taken up on reload; on needs
+# state.bans_file or cluster.redis.
 # edge_push:
 #   mode: dry_run              # off (the default), dry_run or on
 #   cloudflare:
@@ -980,9 +981,13 @@ reports:
 #     service_id: ""           # about 22 letters and digits
 #     acl_id: ""               # of an ACL in the service's active version for tempeh alone, "tempeh" in its name, empty at first
 #     token_file: /run/secrets/fastly-acl         # an API token for this service: scope global:read, and with on global
+#   aws_waf:                   # for CloudFront, or for load balancers
+#     ipv4_set: ""             # the ARN of an IP set for tempeh alone, "tempeh" in its name, empty at first; what others add is taken out
+#     ipv6_set: ""             # the same for IPv6; without it bans of IPv6 addresses stay in tempeh
+#     credentials_file: /run/secrets/aws-waf      # an access key as AWS's own tools keep it: wafv2:GetIPSet, and with on wafv2:UpdateIPSet
 #   sources: [manual, mcp, offender, canary]      # whose bans: a person's, an MCP client's, tempeh's own
 #   min_ttl: 30m               # shorter bans stay in tempeh
-#   max_entries: 5000          # with fastly 1000, as many as an ACL has room for; Cloudflare's Free plan takes 10000 in all
+#   max_entries: 5000          # with fastly 1000, as many as an ACL has room for; Cloudflare's Free plan takes 10000 in all, an IP set of AWS's 10000
 #   max_adds_per_hour: 500     # a CDN throttles an account that changes its lists a lot
 #   never: []                  # addresses and ranges never handed on, such as your office's
 #   resync: 15m                # how often the list is read; with on at most 1h

@@ -7862,6 +7862,7 @@
     not_public: tr("not on the internet"),
     protected: tr("a proxy, or never to be refused"),
     signed_in: tr("the dashboard was used from there"),
+    no_ipv6: tr("IPv6, which no set is named for (ipv6_set)"),
     unproven: tr("the CDN does not prove its clients (proxy_proof)"),
     covered: tr("inside another ban"),
     crowded: tr("one of many in the same IPv6 /48"),
@@ -7887,8 +7888,9 @@
 
   // The lists that hold tempeh's bans just now, as far as is known.
   const edgeLists = (rep) => !rep ? [] : (rep.mode === "on" && rep.look ? [rep.look] : []).concat(rep.old || []).filter((l) => l.entries);
+  const EDGE_NAMES = { cloudflare: "Cloudflare", fastly: "Fastly", aws_waf: "AWS WAF" };
   const edgeRuleOff = (lists) => tr("To let them in now, switch off the rule that uses the list at {cdn}.",
-    { cdn: [...new Set(lists.map((l) => Object.hasOwn(PROXY_NAMES, l.cdn) ? PROXY_NAMES[l.cdn] : clean(l.cdn)))].join(", ") });
+    { cdn: [...new Set(lists.map((l) => Object.hasOwn(EDGE_NAMES, l.cdn) ? EDGE_NAMES[l.cdn] : clean(l.cdn)))].join(", ") });
 
   // edgeLines is how the list is: its numbers, then what does not go as it
   // should and what helps. kind is a mark's; the numbers have none. short is

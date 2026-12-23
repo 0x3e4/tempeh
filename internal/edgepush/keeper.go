@@ -2,21 +2,25 @@ package edgepush
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/notify"
+	"github.com/0x3e4/tempeh/internal/state"
 )
 
 // How the list is written. Cloudflare names limits for changes to lists
 // (30,000 requests and a million entries in 12 hours) but throttles them far
 // sooner, for minutes as a rule and now and then for days, the whole
 // account's at once. So the numbers here are careful guesses, not limits.
-// They keep far below the 1000 changes Fastly allows in an hour, too.
+// They keep far below the 1000 changes Fastly allows in an hour, too, and the
+// one a second AWS does.
 const (
 	// settle is how long a worker that has just taken the lead only takes off
 	// what is over by its own mark: the bans may not all be there yet, as
@@ -102,10 +106,14 @@ type pass struct {
 // known is a list as this worker last read it.
 type known struct {
 	entries []Listed             // this tempeh's
+	sets    *ipSets              // Listing.sets
+	missed  map[string]int       // Listing.missed: what entries holds of these is from an earlier look
 	read    time.Time            // when it had read them
 	good    bool                 // it was read to its end and may be added to
 	whole   bool                 // it was read to its end
 	over    map[string]time.Time // the entries that are to go, by the CDN's id: since when
+	left    int                  // how many the worker before knew to be overdue that no entry was found for yet
+	oldest  time.Time            // since when the first of them
 	again   bool                 // it is to be read again whatever is planned
 	hold    time.Time            // but not before: the last look failed
 	blind   bool                 // and showed nothing of it
@@ -270,20 +278,20 @@ func (p *Pusher) reachable(o *Options, targets []target) []target {
 		if !moved && said {
 			return true
 		}
-		name, n := t.ID, 0
+		name, n := cmp.Or(t.name(), t.ID), 0
 		p.mu.Lock()
-		for _, c := range append(slices.Clone(p.rec.Old), p.rec.Check) {
-			if c.ID == t.ID && c.List != "" {
-				name, n = c.List, c.Entries
-			}
-		}
+		last := lastAt(t.ID, append(slices.Clone(p.rec.Old), p.rec.Check))
 		p.mu.Unlock()
-		if c := k.checks[t.ID]; c.List != "" { // which the first pass after a change leaves out of the record
-			name, n = c.List, c.Entries
+		if c := k.last(t.ID); c.List != "" { // which the first pass after a change leaves out of the record
+			last = c
 		}
-		how := "edge_push." + t.CDN + " has no token for it: put the token back, or empty the list and switch off the rule that uses it at " + NameOf(t.CDN)
+		if last.List != "" {
+			name, n = last.List, last.Entries
+		}
+		key := CDNs[t.CDN].Key
+		how := "edge_push." + t.CDN + " has no " + key + " for it: put the " + key + " back, or delete the rule that uses it and then the list at " + NameOf(t.CDN)
 		if moved {
-			how = "edge_push names another " + accountOf(o.List, t.List) + " now: empty the list and switch off the rule that uses it at " + NameOf(t.CDN)
+			how = "edge_push names another " + accountOf(o.List, t.List) + " now: delete the rule that uses it and then the list at " + NameOf(t.CDN)
 			if err := p.Lists.Drop(t.list()); err != nil {
 				return true // again at the next tick
 			}
@@ -431,6 +439,14 @@ func (p *Pusher) next(o *Options, targets []target) *target {
 	return out
 }
 
+// last is the last look at the list with this id.
+func (k *keeper) last(id string) Check {
+	if c, ok := k.checks[id]; ok {
+		return c
+	}
+	return lastAt(id, slices.Collect(maps.Values(k.checks)))
+}
+
 func (k *keeper) tried(t target) time.Time {
 	if kn := k.lists[t.ID]; kn != nil {
 		return kn.tried
@@ -486,6 +502,7 @@ func (p *Pusher) diff(o *Options, entries []Listed, keep bool) (off []Listed, on
 func (p *Pusher) allowed(o *Options, t target, kn *known) (off []Listed, on []Entry) {
 	k, now := &p.keeper, p.now()
 	off, on = p.diff(o, kn.entries, t.keep)
+	off = slices.DeleteFunc(off, func(e Listed) bool { _, there := kn.missed[e.set]; return there })
 	settled := p.certain() && now.Sub(k.since).Abs() >= settle
 	if !settled {
 		off = slices.DeleteFunc(off, func(e Listed) bool { return !e.ended(now) })
@@ -512,18 +529,18 @@ func (p *Pusher) allowed(o *Options, t target, kn *known) (off []Listed, on []En
 		ahead(k.adds.Next, now) || p.Bypassed != nil && p.Bypassed():
 		return off, nil
 	}
-	return off, p.affordable(o, on)
+	return off, p.affordable(o, t, on)
 }
 
 // affordable is what of the bans may go to the list by max_adds_per_hour, in
 // one request. The last tenth is for bans a person made, which come first.
-func (p *Pusher) affordable(o *Options, on []Entry) []Entry {
+func (p *Pusher) affordable(o *Options, t target, on []Entry) []Entry {
 	room := o.MaxAdds
 	for _, w := range p.keeper.wrote(p.now()) {
 		room -= w.added
 	}
 	n := 0
-	for ; n < min(len(on), room, batch); n++ {
+	for ; n < min(len(on), room, CDNs[t.CDN].Batch); n++ {
 		if on[n].rank > 0 && n >= room-o.MaxAdds/10 {
 			break
 		}
@@ -540,14 +557,14 @@ func (k *keeper) wrote(now time.Time) []pass {
 // pass reads the list t, and changes what may be changed.
 func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 	k, start := &p.keeper, p.now()
-	was := k.checks[t.ID]
+	was := k.last(t.ID)
 	c, l, err := p.see(ctx, o, t, was, p.renew(ctx, o))
 	if ctx.Err() != nil || errors.Is(err, errLost) {
 		return // cut off, which says nothing about the list
 	}
 	kn := k.lists[t.ID]
 	if kn == nil {
-		kn = &known{}
+		kn = k.inherit(t)
 		k.lists[t.ID] = kn
 	}
 	kn.tried = start
@@ -578,6 +595,12 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		p.paced(start, 0)
 		return
 	}
+	for _, e := range kn.entries {
+		if _, there := l.missed[e.set]; there {
+			l.Entries = append(l.Entries, e)
+		}
+	}
+	kn.sets, kn.missed = l.sets, l.missed
 	kn.entries, kn.read, kn.again, kn.good, kn.whole = l.Entries, p.now(), false, c.Error == "" && err == nil, err == nil
 	p.shown(t.CDN, kn, err == nil)
 	if t.keep {
@@ -586,11 +609,9 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 			listed[e.Prefix] = true
 		}
 		p.replan(listed)
-		if len(l.Entries) > 0 { // as when it was forgotten, and named again
-			if err := p.Lists.Keep(t.list()); err != nil {
-				p.failed(kindAdd, notKept(err))
-			}
-		}
+	}
+	if err := p.holding(t, kn); err != nil {
+		p.failed(kindAdd, notKept(err))
 	}
 	p.age(o, t, kn)
 	switch {
@@ -607,6 +628,11 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		p.paced(start, 0)
 		return
 	default:
+		if t.CDN == AWSWAF && l.Foreign > 0 { // as when the answer to the first change was lost, and then the mark
+			how := "They have no mark of tempeh's, so it leaves them there. If nobody else put them in, they are bans of tempeh's: then empty the set."
+			p.Log.Warn("edge_push: addresses stay in an IP set that tempeh was to empty", "list", c.List, "addresses", l.Foreign, "why", how)
+			p.note("left:"+t.ID, notify.Warning, "Addresses stay in the IP set "+c.List+" at AWS WAF", how)
+		}
 		p.gone(t, "none of tempeh's is left on it")
 		return
 	}
@@ -616,7 +642,7 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		if !going || len(off) == 0 {
 			break
 		}
-		off = off[:min(len(off), batch)]
+		off = off[:min(len(off), CDNs[t.CDN].Batch)]
 		if ok = p.remove(ctx, t, kn, off); !ok {
 			break
 		}
@@ -637,6 +663,43 @@ func (p *Pusher) pass(ctx context.Context, o *Options, t target) {
 		p.Log.Info("edge_push: the CDN's list was changed", "list", c.List, "added", added, "removed", removed)
 	}
 	p.paced(start, len(kn.added)+len(kn.removed))
+}
+
+// inherit is what is known of the list t before its first look: of AWS's sets
+// what they held as part of another list, both together or one alone.
+func (k *keeper) inherit(t target) *known {
+	kn := &known{}
+	for _, id := range t.lists() {
+		var from *known
+		for other, x := range k.lists {
+			if slices.Contains(List{ID: other}.lists(), id) && (from == nil || x.read.After(from.read)) {
+				from = x
+			}
+		}
+		if from == nil || from.read.IsZero() {
+			continue
+		}
+		if kn.over == nil {
+			kn.over = map[string]time.Time{}
+		}
+		if n := from.missed[id]; n > 0 {
+			if kn.missed == nil {
+				kn.missed = map[string]int{}
+			}
+			kn.missed[id], kn.read = n, from.read
+			kn.left, kn.oldest = min(from.left, n), from.oldest
+		}
+		for _, e := range from.entries {
+			if e.set != id {
+				continue
+			}
+			kn.entries, kn.read = append(kn.entries, e), from.read
+			if since, ok := from.over[e.ID]; ok {
+				kn.over[e.ID] = since
+			}
+		}
+	}
+	return kn
 }
 
 // errLost ends the reading of a list by a worker that does not lead any more.
@@ -677,6 +740,8 @@ func accountOf(now, was List) string {
 		return "CDN"
 	case was.CDN == Fastly:
 		return "service"
+	case was.CDN == AWSWAF:
+		return "account, region or scope"
 	}
 	return "account"
 }
@@ -791,7 +856,8 @@ func (p *Pusher) still(ctx context.Context, t target, kn *known) (off []Listed, 
 	if now := p.now(); now.Sub(kn.read).Abs() > fresh || ctx.Err() != nil {
 		return nil, nil, false
 	}
-	if named := o.List.CDN == t.CDN && o.List.Account == t.Account && o.List.ID == t.ID && o.Mode == ModeOn; named != t.keep {
+	switch keeps := o.Mode == ModeOn && o.List.CDN == t.CDN && o.List.Account == t.Account; {
+	case t.keep && !(keeps && o.List.ID == t.ID), !t.keep && keeps && slices.Contains(o.List.lists(), t.ID):
 		return nil, nil, false
 	}
 	if term := p.keeper.term; !p.lead(ctx, o) || p.keeper.term != term {
@@ -808,7 +874,9 @@ func (p *Pusher) remove(ctx context.Context, t target, kn *known, off []Listed) 
 	for _, e := range off {
 		ids = append(ids, e.ID)
 	}
-	taken, done := p.change(ctx, t, kindRemove, func(ctx context.Context) (Carried, error) { return p.Client.Remove(ctx, t.List, ids) })
+	l := t.List
+	l.sets = kn.sets
+	taken, done := p.change(ctx, t, kindRemove, func(ctx context.Context) (Carried, error) { return p.Client.Remove(ctx, l, ids) })
 	if taken {
 		if len(kn.removed) == 0 {
 			kn.waits = p.now()
@@ -831,25 +899,37 @@ func (p *Pusher) remove(ctx context.Context, t target, kn *known, off []Listed) 
 // list may hold tempeh's entries is written down first, or nobody would take
 // them off again.
 func (p *Pusher) add(ctx context.Context, t target, kn *known, on []Entry) bool {
+	prefixes, to := make([]netip.Prefix, 0, len(on)), map[string]bool{}
+	for _, e := range on {
+		prefixes = append(prefixes, e.Prefix)
+		to[t.takes(e.Prefix)] = true
+	}
 	id, err := p.Lists.ID()
-	if err == nil {
-		err = p.Lists.Keep(t.list())
+	for list := range to {
+		if err == nil {
+			err = p.Lists.Keep(state.EdgeList{CDN: t.CDN, Account: t.Account, List: list})
+		}
 	}
 	if err != nil {
 		p.failed(kindAdd, notKept(err))
 		return false
 	}
-	entries, prefixes := make([]Listed, 0, len(on)), make([]netip.Prefix, 0, len(on))
+	entries := make([]Listed, 0, len(on))
 	for _, e := range on {
 		entries = append(entries, Listed{Prefix: e.Prefix, Mark: Mark{Of: id, Ban: e.Ban, Until: e.Until}})
-		prefixes = append(prefixes, e.Prefix)
+		if t.CDN == AWSWAF {
+			entries[len(entries)-1].set = t.takes(e.Prefix)
+		}
 	}
-	taken, done := p.change(ctx, t, kindAdd, func(ctx context.Context) (Carried, error) { return p.Client.Add(ctx, t.List, entries) })
+	l := t.List
+	l.sets = kn.sets
+	taken, done := p.change(ctx, t, kindAdd, func(ctx context.Context) (Carried, error) { return p.Client.Add(ctx, l, entries) })
 	if taken {
 		kn.added, kn.again = prefixes, true
 		p.keeper.passed(p.now(), len(on), len(on))
 	}
-	if done { // until the list is read again, which tells their ids
+	_ = p.holding(t, kn) // or the next look has it written down
+	if done {            // until the list is read again, which tells their ids
 		for i := range entries {
 			entries[i].ID = unread(entries[i].Prefix)
 		}
@@ -861,6 +941,23 @@ func (p *Pusher) add(ctx context.Context, t target, kn *known, on []Entry) bool 
 
 // unread stands for the id of an entry tempeh added, until the list is read.
 func unread(x netip.Prefix) string { return "+" + x.String() }
+
+// holding writes down which lists of t hold entries of tempeh's, as when one was
+// forgotten and is named again: of AWS's those with its mark, whatever is in them.
+func (p *Pusher) holding(t target, kn *known) error {
+	if t.CDN != AWSWAF {
+		if len(kn.entries) == 0 {
+			return nil
+		}
+		return p.Lists.Keep(t.list())
+	}
+	for _, id := range kn.sets.marked(p.Lists.IDs()) {
+		if err := p.Lists.Fill(state.EdgeList{CDN: t.CDN, Account: t.Account, List: id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func notKept(err error) error {
 	return errors.New("which entries are tempeh's cannot be kept: " + err.Error())
@@ -899,8 +996,10 @@ func (p *Pusher) change(ctx context.Context, t target, kind string, ask func(con
 		if known && a.Refused() {
 			p.rests(p.now().Add(retryAfter))
 		}
-		if known && t.CDN == Fastly && !a.Throttled() && !a.Refused() {
-			k.lists[t.ID].again = true // it does not say whether some of the batch was carried out
+		if known && (c.Part || t.CDN != Cloudflare && !a.Throttled() && !a.Refused()) {
+			// Fastly does not say whether some of the batch was carried out. At AWS
+			// one of two sets was changed, or someone else changed it.
+			k.lists[t.ID].again = true
 		}
 		return !known, false
 	}
@@ -969,7 +1068,23 @@ func (p *Pusher) age(o *Options, t target, kn *known) {
 	k, now := &p.keeper, p.now()
 	off, on := p.diff(o, kn.entries, t.keep)
 	c := k.checks[t.ID]
-	c.Entries, c.Remove, c.Add, c.Overdue, c.Oldest = len(kn.entries), len(off), len(on), 0, time.Time{}
+	c.holds(t.List, kn.entries, kn.missed)
+	if kn.over == nil { // the first look since this worker leads
+		kn.left, kn.oldest = c.Overdue, c.Oldest
+		for _, e := range off {
+			if e.ended(now) && now.Sub(e.Until) > overdueAfter {
+				kn.left-- // it says so itself
+			}
+		}
+	}
+	// Those in a set that cannot be read stay with it until it can be.
+	unseen := 0
+	for _, n := range kn.missed {
+		unseen += n
+	}
+	hidden := max(min(kn.left, unseen), 0)
+	left := kn.left - hidden
+	c.Remove, c.Add, c.Overdue, c.Oldest = len(off), len(on), 0, time.Time{}
 	over := make(map[string]time.Time, len(off))
 	for _, e := range off {
 		since, seen := kn.over[e.ID]
@@ -981,6 +1096,8 @@ func (p *Pusher) age(o *Options, t target, kn *known) {
 			since = notAfter(since, now) // set by a clock that was wrong
 		case kn.over == nil && e.ended(now): // the first look since this worker leads
 			since = e.Until
+		case left > 0 && !kn.oldest.IsZero():
+			since, left = notAfter(kn.oldest, now), left-1
 		default:
 			since = now
 		}
@@ -989,6 +1106,12 @@ func (p *Pusher) age(o *Options, t target, kn *known) {
 			if c.Overdue++; c.Oldest.IsZero() || since.Before(c.Oldest) {
 				c.Oldest = since.UTC()
 			}
+		}
+	}
+	if kn.left = hidden; hidden > 0 {
+		c.Remove, c.Overdue = c.Remove+hidden, c.Overdue+hidden
+		if c.Oldest.IsZero() || kn.oldest.Before(c.Oldest) {
+			c.Oldest = kn.oldest
 		}
 	}
 	for _, id := range kn.removed { // should the list still show it
