@@ -296,8 +296,11 @@ func classify(ev *events.Event) (kind, through string, ok bool) {
 			kind = k
 		}
 	}
+	shadowStops := d.ShadowAction != "" && d.ShadowAction != engine.ActionAllow
+	if d.ForEveryone() && !shadowStops {
+		return "", "", false
+	}
 	if d.Action == engine.ActionAllow && ev.Ban == "" {
-		shadowStops := d.ShadowAction != "" && d.ShadowAction != engine.ActionAllow
 		// A rule that saw a break-in or a login, with too few points to
 		// stop it, and the site answered it with content.
 		answered := ev.Request.Status >= 200 && ev.Request.Status < 300 && slices.ContainsFunc(d.Matches, func(m engine.Match) bool {

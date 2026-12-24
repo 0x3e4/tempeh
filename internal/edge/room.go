@@ -205,7 +205,7 @@ func (s *Server) waitingRoom(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 	default:
 		d.Reason = "waiting room: full, and no page to wait on"
 	}
-	d.Matches = append(d.Matches, engine.Match{Rule: "waiting-room", Title: "The waiting room is open, and the host is full",
+	d.Matches = append(d.Matches, engine.Match{Rule: engine.RuleWaitingRoom, Title: "The waiting room is open, and the host is full",
 		Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionChallenge})
 }
 

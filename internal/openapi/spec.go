@@ -422,6 +422,50 @@ func before(a, b *pathItem) bool {
 	return a.template < b.template
 }
 
+// locate finds the operation a learned endpoint is, by its method and path
+// template, whatever the parameters are called there: a parameter that
+// stands for an id ({id}) is the document's parameter in that place. It
+// returns what to call the endpoint, and whether the document has it.
+func (s *Spec) locate(method, template string) (m, t, operation string, ok bool) {
+	parts := strings.Split(strings.Trim(template, "/"), "/")
+	for _, it := range s.paths {
+		if it.template != template && !it.covers(parts) {
+			continue
+		}
+		op := it.ops[method]
+		if op == nil && method == "HEAD" {
+			op = it.ops["GET"]
+		}
+		switch {
+		case op != nil:
+			return op.Method, it.template, op.Name, true
+		case method == "OPTIONS": // a CORS preflight for an operation on the path
+			return method, it.template, "", true
+		}
+		return method, template, "", false
+	}
+	return method, template, "", false
+}
+
+// covers says whether a learned template, in segments, lies on it's path.
+func (it *pathItem) covers(parts []string) bool {
+	if len(it.segs) != len(parts) {
+		return false
+	}
+	for i, sg := range it.segs {
+		if sg.re == nil {
+			if sg.lit != parts[i] {
+				return false
+			}
+			continue
+		}
+		if sample := idParam.ReplaceAllString(parts[i], "0"); sample == "" || !sg.re.MatchString(sample) {
+			return false
+		}
+	}
+	return true
+}
+
 // match finds the path item for a path (relative to Base, in segments) and
 // its path parameters.
 func (s *Spec) match(parts []string) (*pathItem, map[string]string) {

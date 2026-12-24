@@ -16,9 +16,10 @@ import (
 )
 
 // splitArg separates a leading positional argument from flags, so both
-// "cmd ARG -flag x" and "cmd -flag x ARG" work.
+// "cmd ARG -flag x" and "cmd -flag x ARG" work. A "-" alone is an argument:
+// standard input.
 func splitArg(args []string) (string, []string) {
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+	if len(args) > 0 && (args[0] == "-" || !strings.HasPrefix(args[0], "-")) {
 		return args[0], args[1:]
 	}
 	return "", args

@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/fingerprint"
 	"github.com/0x3e4/tempeh/internal/onion"
 	"github.com/0x3e4/tempeh/internal/page"
 )
@@ -91,7 +93,18 @@ func (s *Server) seal(label string, data []byte) string {
 // is worthless, and one solved proof of work does not clear a whole botnet.
 // A Tor circuit is bound by itself: every Tor Browser sends the same
 // User-Agent, and its /64 holds every onion visitor.
+//
+// Of the TLS hello it takes what stays the same for one browser
+// (fingerprint.Software): the next connection resumes the TLS session and
+// says another JA4. Where a proxy hands on the JA4 alone, that is its cipher
+// suites. Over HTTP/3 a browser says another hello, so the first byte names
+// the transport: what was given over the other one says nothing about this
+// client, for or against it.
 func binding(req *engine.Request) []byte {
+	b := make([]byte, 1, bindingSize)
+	if fingerprint.OverQUIC(req.TLS.JA4) {
+		b[0] = 1
+	}
 	h := sha256.New()
 	if a, err := netip.ParseAddr(req.ClientIP); err == nil {
 		a = a.Unmap()
@@ -102,22 +115,80 @@ func binding(req *engine.Request) []byte {
 		p := onion.Prefix(a, bits)
 		h.Write([]byte(p.String()))
 	}
-	for _, v := range []string{req.TLS.JA4, req.Headers["user-agent"], strings.ToLower(req.Host)} {
+	software := fingerprint.Software(req.TLS.JA4, req.TLS.JA4R, req.TLS.GREASE)
+	for _, v := range []string{software, req.Headers["user-agent"], strings.ToLower(req.Host)} {
 		h.Write([]byte{0})
 		h.Write([]byte(v))
 	}
-	return h.Sum(nil)[:16]
+	return append(b, h.Sum(nil)[:16]...)
+}
+
+// bindingSize: the transport (1) and the hash (16).
+const bindingSize = 1 + 16
+
+// An entry of a cookie that a client earns over each transport for itself
+// (the clearance, the visitor cookie): a time (8) and the binding.
+type entry []byte
+
+const entrySize = 8 + bindingSize
+
+func newEntry(req *engine.Request, t time.Time) entry {
+	e := make(entry, 8, entrySize)
+	binary.BigEndian.PutUint64(e, uint64(t.Unix()))
+	return append(e, binding(req)...)
+}
+
+func (e entry) time() time.Time  { return time.Unix(int64(binary.BigEndian.Uint64(e)), 0) }
+func (e entry) transport() byte  { return e[8] }
+func (e entry) of(b []byte) bool { return hmac.Equal(e[8:], b) }
+
+// openEntries returns the entries of a cookie sealed as label, one or two,
+// or none when it is not ours.
+func (s *Server) openEntries(label, token string) []entry {
+	for n := 1; n <= 2; n++ {
+		if data, ok := s.open(label, token, n*entrySize); ok {
+			es := []entry{data[:entrySize]}
+			if n == 2 {
+				es = append(es, data[entrySize:])
+			}
+			return es
+		}
+	}
+	return nil
+}
+
+// sealEntries seals e with what the cookie before it holds of the other
+// transport: a browser that goes back and forth between HTTP/2 and HTTP/3
+// keeps what it earned over each.
+func (s *Server) sealEntries(label string, e entry, before []entry) string {
+	data := slices.Clone(e)
+	for _, o := range before {
+		if o.transport() != e.transport() {
+			data = append(data, o...)
+			break
+		}
+	}
+	return s.seal(label, data)
 }
 
 // A challenge token is: expiry (8), difficulty (1: the bits, and harderRound
-// for the second round the browser checks ask for), random (12), binding
-// (16), MAC. A wait token is: the earliest answer (8), expiry (8), binding
-// (16), MAC. A clearance is: expiry (8), binding (16), MAC.
+// for the second round the browser checks ask for), random (12), binding,
+// MAC. A wait token is: the earliest answer (8), expiry (8), binding, MAC.
+// A clearance is: an entry (its time the expiry) for each transport it was
+// earned over, MAC.
 const (
-	challengeSize = 8 + 1 + 12 + 16
-	waitSize      = 8 + 8 + 16
-	clearanceSize = 8 + 16
+	challengeSize = 8 + 1 + 12 + bindingSize
+	waitSize      = 8 + 8 + bindingSize
 )
+
+// outdated reports whether a token is one a tempeh before 0.55 gave out:
+// its binding was a byte shorter. It is ours and good for nothing now, as one
+// that expired. Only for a page open during the update, or a worker not
+// updated yet; can go in a later release.
+func (s *Server) outdated(label, token string, size int) bool {
+	_, ok := s.open(label, token, size-1)
+	return ok
+}
 
 // harderRound marks the difficulty byte of a challenge the browser checks
 // asked for again, harder: it is not asked for a third time.
@@ -145,17 +216,28 @@ func (s *Server) newWait(req *engine.Request, wait time.Duration, now time.Time)
 	return s.seal("wait", data)
 }
 
-// cleared reports whether the request carries a valid clearance.
-func (s *Server) cleared(r *http.Request, req *engine.Request) bool {
+// clearances are the clearances a request carries that have not run out,
+// its own or not.
+func (s *Server) clearances(r *http.Request, now time.Time) []entry {
 	c, err := r.Cookie(s.limits.Load().clearanceName)
 	if err != nil {
-		return false
+		return nil
 	}
-	data, ok := s.open("clearance", c.Value, clearanceSize)
-	if !ok || time.Now().Unix() > int64(binary.BigEndian.Uint64(data)) {
-		return false
-	}
-	return hmac.Equal(data[8:], binding(req))
+	return slices.DeleteFunc(s.openEntries("clearance", c.Value), func(e entry) bool { return now.Unix() > e.time().Unix() })
+}
+
+// cleared reports whether the request carries a valid clearance.
+func (s *Server) cleared(r *http.Request, req *engine.Request) bool {
+	b := binding(req)
+	return slices.ContainsFunc(s.clearances(r, time.Now()), func(e entry) bool { return e.of(b) })
+}
+
+// clearedElsewhere reports whether the request carries a clearance earned
+// over the other transport only: a browser that took up HTTP/3 since, or
+// fell back from it. It solves one more challenge, and then has both.
+func (s *Server) clearedElsewhere(r *http.Request, req *engine.Request, now time.Time) bool {
+	es, on := s.clearances(r, now), binding(req)[0]
+	return len(es) > 0 && !slices.ContainsFunc(es, func(e entry) bool { return e.transport() == on })
 }
 
 // clearDecision turns a challenge decision d into an allow for a client
@@ -191,16 +273,26 @@ func shadowMatched(d *engine.Decision) bool {
 	return false
 }
 
+// otherTransport: the page came over HTTP/2 and its answer over HTTP/3, as a
+// browser does once it knows of it, or the other way round. Whether that is
+// one client cannot be told, so the answer earns nothing; but it is no wrong
+// one either, and the page gets a new challenge.
+const otherTransport = "sent over another transport than the challenge"
+
 // solved checks an answer: the token is ours, still valid and was issued
 // to this client, and SHA-256(token + nonce) starts with enough zero bits.
 // It returns why not, or "".
 func (s *Server) solved(req *engine.Request, token, nonce string, now time.Time) (why string) {
 	data, ok := s.open("challenge", token, challengeSize)
 	switch {
+	case !ok && s.outdated("challenge", token, challengeSize):
+		return "expired"
 	case !ok:
 		return "not a challenge of ours"
 	case now.Unix() > int64(binary.BigEndian.Uint64(data)):
 		return "expired"
+	case data[21] != binding(req)[0]:
+		return otherTransport
 	case !hmac.Equal(data[21:], binding(req)):
 		return "issued to another client"
 	case len(nonce) == 0 || len(nonce) > 16 || strings.Trim(nonce, "0123456789") != "":
@@ -216,10 +308,14 @@ func (s *Server) solved(req *engine.Request, token, nonce string, now time.Time)
 func (s *Server) waited(req *engine.Request, token string, now time.Time) (why string) {
 	data, ok := s.open("wait", token, waitSize)
 	switch {
+	case !ok && s.outdated("wait", token, waitSize):
+		return "expired"
 	case !ok:
 		return "not a challenge of ours"
 	case now.Unix() > int64(binary.BigEndian.Uint64(data[8:])):
 		return "expired"
+	case data[16] != binding(req)[0]:
+		return otherTransport
 	case !hmac.Equal(data[16:], binding(req)):
 		return "issued to another client"
 	case now.Unix() < int64(binary.BigEndian.Uint64(data)):
@@ -310,7 +406,7 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request, req *engine.R
 		return
 	}
 	now := time.Now()
-	ch := &page.Challenge{Path: ChallengePath}
+	ch := &page.Challenge{Path: ChallengePath, Again: s.clearedElsewhere(r, req, now)}
 	if opts.work {
 		ch.Token, ch.Difficulty = s.newChallenge(req, difficulty, false, now), difficulty
 		ch.Checks = opts.checks != "off"
@@ -357,10 +453,11 @@ func (s *Server) answerChallenge(w http.ResponseWriter, r *http.Request, rc *req
 	why := s.solved(rc.req, token, r.PostForm.Get("nonce"), now)
 	switch why {
 	case "":
-	case "expired":
-		// Took too long, or a tab left open: the page gets a new one.
+	case "expired", otherTransport:
+		// Took too long, a tab left open, or HTTP/3 taken up in between:
+		// the page gets a new one.
 		w.WriteHeader(http.StatusConflict)
-		d.Action, d.Reason = engine.ActionChallenge, "challenge answer: expired"
+		d.Action, d.Reason = engine.ActionChallenge, "challenge answer: "+why
 		return
 	default:
 		s.Counters.ChallengesFailed.Add(1)
@@ -396,12 +493,12 @@ func (s *Server) answerWait(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 	why := s.waited(rc.req, q.Get("wait"), now)
 	switch {
 	case why == "" && s.limits.Load().challenge.wait:
-	case why == "" || why == "expired":
-		// A tab left open, or the wait turned off since: back to the page,
-		// which shows a fresh challenge.
+	case why == "" || why == "expired" || why == otherTransport:
+		// A tab left open, HTTP/3 taken up in between, or the wait turned
+		// off since: back to the page, which shows a fresh challenge.
 		h.Set("Location", to)
 		w.WriteHeader(http.StatusSeeOther)
-		d.Action, d.Reason = engine.ActionChallenge, "challenge answer: expired"
+		d.Action, d.Reason = engine.ActionChallenge, "challenge answer: "+cmp.Or(why, "expired")
 		return
 	default:
 		s.Counters.ChallengesFailed.Add(1)
@@ -421,10 +518,8 @@ func (s *Server) answerWait(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 func (s *Server) setClearance(w http.ResponseWriter, r *http.Request, rc *reqCtx, now time.Time) {
 	lim := s.limits.Load()
 	ttl := lim.challenge.ttl
-	data := make([]byte, clearanceSize)
-	binary.BigEndian.PutUint64(data, uint64(now.Add(ttl).Unix()))
-	copy(data[8:], binding(rc.req))
-	http.SetCookie(w, &http.Cookie{Name: lim.clearanceName, Value: s.seal("clearance", data), Path: "/",
+	token := s.sealEntries("clearance", newEntry(rc.req, now.Add(ttl)), s.clearances(r, now))
+	http.SetCookie(w, &http.Cookie{Name: lim.clearanceName, Value: token, Path: "/",
 		MaxAge: int(ttl / time.Second), HttpOnly: true, Secure: s.https(r, rc), SameSite: http.SameSiteLaxMode})
 }
 

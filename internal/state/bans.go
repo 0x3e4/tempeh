@@ -397,6 +397,10 @@ func (b *Bans) AddFrom(kind, value, reason, country string, ttl time.Duration) (
 	if err := ban.init(); err != nil {
 		return nil, err
 	}
+	// Here, not in init: one made before stays, and can be lifted.
+	if kind == "ja4" && strings.ContainsAny(value, ".:/@ \t\r\n") {
+		return nil, errors.New("a ja4 ban is a TLS fingerprint, as t13d1516h2_8daaf6152771_02713d6af862; this looks like an address or a name")
+	}
 	full := false
 	err := b.update(func(m map[string]*Ban) bool {
 		pruned := false

@@ -389,7 +389,7 @@ func (s *Server) upstreamError(w http.ResponseWriter, r *http.Request, err error
 	// leaves the host's load before it, as failed or not as decided below.
 	w = flightEnd{ResponseWriter: w, rc: rc}
 	switch {
-	case rc.withheld != "":
+	case rc.withheld != "" || rc.notSwitched:
 		s.errorPage(w, r, rc.req, http.StatusBadGateway)
 		return
 	case rc.enforceBody && rc.body.Err() != nil:
@@ -482,6 +482,7 @@ type reqCtx struct {
 	roomJSON     bool            // and it waits as a client asking JSON (waiting_room.json)
 	upstreamBad  bool            // the upstream failed it: no answer, or 502, 503, 504 (room.Load)
 	cleared      bool            // solved a challenge earlier (clearance cookie)
+	visits       []entry         // what its visitor cookie holds
 	privateToken bool            // cleared by a Privacy Pass token in place of a challenge
 	login        *login.Endpoint // the login endpoint this request is for
 	sessionPath  bool            // its answer starts a session (login.sessions.paths)
@@ -489,6 +490,7 @@ type reqCtx struct {
 	bodyNoted    bool            // a body violation is in the decision
 	bodyDenied   bool            // the client got 403 for it (not an early upstream answer)
 	withheld     string          // the session cookie that got the response withheld
+	notSwitched  bool            // it asked for a WebSocket and the upstream answered with content, withheld
 	raw          []byte          // the whole body, when it was buffered completely
 	mcp          *mcp.Endpoint
 	mcpExact     bool             // the path names the endpoint as written: no challenge, no attack mode
@@ -636,7 +638,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	req.Client.Rate1m, req.Client.Errors1m, req.Client.NotFound1m = st.Rate1m, st.Errors1m, st.NotFound1m
 	req.Client.DistinctPaths1m, req.Client.Cost1m, req.Client.Penalty = st.DistinctPaths1m, st.Cost1m, st.Penalty
 	req.Client.EarlyRetries1m = st.EarlyRetries1m
-	req.Client.Returning = s.returning(r, req, time.Now())
+	req.Client.Returning, rc.visits = s.returning(r, req, time.Now())
 	rc.cleared = s.cleared(r, req)
 	if !rc.cleared && !auth && s.redeemToken(r, req, time.Now()) {
 		rc.cleared, rc.privateToken = true, true
@@ -903,6 +905,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("response withheld: a session cookie does not look like a session id (PHP2Shell memory disclosure?)",
 				logship.StreamKey, logship.StreamAudit, "cookie", rc.withheld, "client", s.shown(req.ClientIP), "request_id", req.ID)
 		}
+		if rc.notSwitched { // no penalty: a site's own page may ask for a WebSocket that is not there
+			ev.ResponseMatches = append(ev.ResponseMatches, engine.Match{Rule: "websocket-not-switched",
+				Title:  "a WebSocket asked for, and the upstream answered with content; response withheld",
+				Source: "limit", Mode: engine.ModeEnforce, Action: engine.ActionBlock, Phase: engine.PhaseResponse.String()})
+		}
 	} else if d.Action == engine.ActionBlock && ev.Ban == "" && !limited && !rc.loginFull && (!rc.misdirected || rc.relay) && !rc.originLocked && rc.mcpRefused == nil && !(rc.canary && !rc.canaryHeld) {
 		// No penalty for the concurrency cap: it is usually a busy NAT, not
 		// abuse. Nor for MCP refusals: one AI platform's address serves
@@ -956,7 +963,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The swarm remembers what its clients earned: the next address it
 		// takes starts clean, the swarm does not. The concurrency cap is
 		// usually a busy NAT and counts for nothing.
-		refused := !limited && !rc.loginFull && (!rc.misdirected || rc.relay) && !rc.originLocked && !cross && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
+		// So do the waiting room and everyone being challenged, which stop
+		// people as they stop anyone.
+		refused := !limited && !rc.loginFull && !d.ForEveryone() && (!rc.misdirected || rc.relay) && !rc.originLocked && !cross && (d.Action == engine.ActionBlock || d.Action == engine.ActionLabyrinth || d.Action == engine.ActionChallenge && r.URL.Path != ChallengePath)
 		judged := penalty
 		if cross {
 			judged = 0
@@ -1137,8 +1146,9 @@ func ClientKey(ip string) string {
 // considerLookups queues a suspicious client, not looked up yet, with the
 // services, in the background, for its next request. Not a client of a
 // host with a bypass (nothing of it should go out then), not one only
-// attack mode challenged (that is everyone), never a trusted proxy's own
-// address; and not where the answer would change nothing (settled).
+// attack mode challenged or the waiting room holds (that is everyone),
+// never a trusted proxy's own address; and not where the answer would
+// change nothing (settled).
 func (s *Server) considerLookups(rc *reqCtx, d *engine.Decision, banned, bypassed bool) {
 	if s.Lookups == nil || bypassed {
 		return
@@ -1148,8 +1158,7 @@ func (s *Server) considerLookups(rc *reqCtx, d *engine.Decision, banned, bypasse
 	if err != nil || s.trustedAddr(ip) {
 		return
 	}
-	attackOnly := d.Action == engine.ActionChallenge && d.Reason == "under attack"
-	acted := !attackOnly && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit ||
+	acted := !d.ForEveryone() && (d.Action == engine.ActionBlock || d.Action == engine.ActionChallenge || d.Action == engine.ActionTarpit ||
 		d.Action == engine.ActionLabyrinth) || d.ShadowAction == engine.ActionBlock
 	var lists map[string]string // list name -> the service it comes from, read once if needed
 	s.Lookups.Consider(ip, d.Score, acted, func(id string) bool {
@@ -1211,7 +1220,7 @@ func underAttack(rc *reqCtx) {
 		}
 	}
 	d.Action, d.Reason = engine.ActionChallenge, "under attack"
-	d.Matches = append(d.Matches, engine.Match{Rule: "under-attack", Title: "Everyone is challenged for a while", Source: "state",
+	d.Matches = append(d.Matches, engine.Match{Rule: engine.RuleUnderAttack, Title: "Everyone is challenged for a while", Source: "state",
 		Mode: engine.ModeEnforce, Action: engine.ActionChallenge, Phase: engine.PhaseRequest.String()})
 }
 
@@ -2311,7 +2320,8 @@ func (s *Server) BotRulesInConfig() map[string]string {
 func crossSite(req *engine.Request) bool {
 	site := req.Headers["sec-fetch-site"]
 	return (site == "cross-site" || site == "same-site") && req.Headers["sec-fetch-mode"] != "" &&
-		req.Client.Category == classify.Browser && len(req.Client.BrowserGaps) == 0
+		req.Client.Category == classify.Browser && len(req.Client.BrowserGaps) == 0 &&
+		(req.Client.UAFamily == "firefox" || !classify.WebSocket(req)) // the others send no Sec-Fetch with one
 }
 
 func (s *Server) considerReport(rc *reqCtx, d *engine.Decision, bypassed bool) {

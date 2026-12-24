@@ -155,7 +155,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | **Alerts** | Escalations, attacks starting and ending, anomalies, and reload failures to ~100 services through Apprise, batched and safe with attacker-controlled text. [More](alerts-apprise.md#alerts-apprise) |
 | **Log shipping** | Decisions, the audit trail and tempeh's own log to syslog, Graylog (GELF), Loki or any JSON-lines collector; older decisions read back from Graylog, Loki, OpenSearch or Elasticsearch. [More](log-shipping-syslog-gelf-loki.md#log-shipping-syslog-gelf-loki) |
 | **Privacy** | Credentials and secret-looking parameters redacted, only cookie names kept, no telemetry. `privacy.addresses: pseudonymize` puts a keyed hash, its key changed daily, in place of every client address. [More](privacy.md#privacy) |
-| **Footprint** | A distroless image, about 15 MB to pull, non-root on a read-only filesystem. About 100 µs per request with every rule loaded. |
+| **Footprint** | A distroless image, about 15 MB to pull, non-root on a read-only filesystem. About 0.2 ms per request with every rule loaded. |
 
 ---
 

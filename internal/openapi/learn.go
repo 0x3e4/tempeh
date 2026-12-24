@@ -108,6 +108,9 @@ func (s *Set) Learn(b *Bound, o *Seen) {
 			l.since = o.Time
 		}
 	}
+	if o.Result != nil {
+		e.inDoc, e.operation = inDoc, op // as the document has it now
+	}
 	e.calls++
 	e.status[o.Status/100]++
 	e.last = o.Time

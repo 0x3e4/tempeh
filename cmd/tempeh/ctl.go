@@ -163,7 +163,9 @@ Commands:
                                   the category to the rules again
   bots known                      the bots tempeh recognizes by name
   blocklist                       what "tempeh enforce" drops in the kernel
-  unblock <prefix>                remove an escalated client from the kernel blocklist
+  unblock <ip|prefix>             let a client start over: off the kernel
+                                  blocklist, reputation reset, the bans
+                                  tempeh made for it lifted
   openapi                         the APIs checked against their OpenAPI
                                   documents, and where each document was found
   openapi <api> [-draft]          the endpoints learned from its traffic, the
@@ -329,20 +331,7 @@ func cmdCtl(args []string) error {
 	case "blocklist":
 		return c.blocklist()
 	case "unblock":
-		if len(rest) != 1 {
-			return fmt.Errorf("usage: tempeh ctl unblock <prefix>")
-		}
-		p := rest[0]
-		if !strings.Contains(p, "/") { // a bare address: its kernel prefix
-			if a, err := netip.ParseAddr(p); err == nil {
-				p = state.KernelPrefix(a).String()
-			}
-		}
-		if err := c.do("DELETE", "/v1/blocklist?prefix="+url.QueryEscape(p), nil, nil); err != nil {
-			return err
-		}
-		fmt.Println("unblocked", p, "and reset its reputation")
-		return nil
+		return c.unblock(rest)
 	case "client":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: tempeh ctl client <ip>")
@@ -734,12 +723,32 @@ func (c *ctl) bans() error {
 // underscores, so they never look like one.
 var swarmBan = regexp.MustCompile(`^[0-9a-fA-F]{12}(@|$)`)
 
+// ja4Ban is a JA4 as tempeh shows it (the client picks its protocol's two
+// characters, so they may be capitals), or the 32 digits of a JA3, which a
+// proxy may send in its place (ja4_header).
+var ja4Ban = regexp.MustCompile(`^([0-9A-Za-z]{10}_[0-9a-f]{12}_[0-9a-f]{12}|[0-9a-f]{32})$`)
+
+// banKind is the kind of ban a value names. What is none of them (an address
+// with a typo) is refused, not banned as a fingerprint nobody has.
+func banKind(value string) (string, error) {
+	if _, err := netip.ParseAddr(value); err == nil {
+		return "ip", nil
+	}
+	if _, err := netip.ParsePrefix(value); err == nil {
+		return "cidr", nil
+	}
+	switch {
+	case swarmBan.MatchString(value):
+		return "swarm", nil
+	case ja4Ban.MatchString(value):
+		return "ja4", nil
+	}
+	return "", fmt.Errorf("%q is no address, no range (192.0.2.0/24), no JA4 (t13d1516h2_8daaf6152771_02713d6af862) and no swarm id", value)
+}
+
 func (c *ctl) ban(args []string) error {
 	// Allow flags before or after the value: "ban 1.2.3.4 -ttl 1h".
-	var value string
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		value, args = args[0], args[1:]
-	}
+	value, args := splitArg(args)
 	fs := flag.NewFlagSet("ban", flag.ExitOnError)
 	ttl := fs.String("ttl", "", "duration, e.g. 30m or 24h (default: permanent)")
 	reason := fs.String("reason", "", "free text")
@@ -750,13 +759,9 @@ func (c *ctl) ban(args []string) error {
 	if value == "" {
 		return fmt.Errorf("usage: tempeh ctl ban <ip|cidr|ja4|swarm[@host]> [-ttl 1h] [-reason text]")
 	}
-	kind := "ja4"
-	if _, err := netip.ParseAddr(value); err == nil {
-		kind = "ip"
-	} else if _, err := netip.ParsePrefix(value); err == nil {
-		kind = "cidr"
-	} else if swarmBan.MatchString(value) {
-		kind = "swarm"
+	kind, err := banKind(value)
+	if err != nil {
+		return err
 	}
 	var ban state.Ban
 	if err := c.do("POST", "/v1/bans", api.BanRequest{Kind: kind, Value: value, Reason: *reason, TTL: *ttl}, &ban); err != nil || c.json {
@@ -764,6 +769,41 @@ func (c *ctl) ban(args []string) error {
 	}
 	fmt.Printf("banned %s %s (id %s)\n", ban.Kind, ban.Value, ban.ID)
 	return nil
+}
+
+// unblock takes a client off the kernel's list, and lets it start over.
+func (c *ctl) unblock(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: tempeh ctl unblock <ip|prefix>")
+	}
+	p := args[0]
+	if !strings.Contains(p, "/") { // a bare address: its kernel prefix
+		if a, err := netip.ParseAddr(p); err == nil {
+			p = state.KernelPrefix(a).String()
+		}
+	}
+	if err := c.do("DELETE", "/v1/blocklist?prefix="+url.QueryEscape(p), nil, nil); err != nil {
+		return err
+	}
+	fmt.Println("unblocked", p+": its reputation is reset, and the bans tempeh made for it are lifted")
+	c.stillBanned(p)
+	c.edgeHint(false)
+	return nil
+}
+
+// stillBanned names the bans that go on refusing p after it was unblocked:
+// those a person made. That they cannot be had is no failure.
+func (c *ctl) stillBanned(p string) {
+	of, err := netip.ParsePrefix(p)
+	var bans []state.Ban
+	if err != nil || c.json || c.do("GET", "/v1/bans", nil, &bans) != nil {
+		return
+	}
+	for _, b := range bans {
+		if in, ok := b.Prefix(); ok && in.Overlaps(of) {
+			fmt.Printf("still banned: %s, %s (tempeh ctl unban %s)\n", clean(b.Value), cmp.Or(clean(b.Reason), "no reason given"), b.ID)
+		}
+	}
 }
 
 // bypass lists, starts and ends bypasses. Decisions go on being recorded as
@@ -1046,7 +1086,11 @@ func printBots(w io.Writer, rep *api.BotsReport) {
 			fmt.Fprintf(w, "%s\trules decide\n", cat)
 			continue
 		}
-		fmt.Fprintf(w, "%s\t%s\tset by %s, %s\n", cat, botActionText[r.Action], clean(r.By), r.Added.Local().Format(time.DateTime))
+		by := clean(r.By)
+		if !r.Added.IsZero() { // set in tempeh.yaml: no time
+			by += ", " + r.Added.Local().Format(time.DateTime)
+		}
+		fmt.Fprintf(w, "%s\t%s\tset by %s\n", cat, botActionText[r.Action], by)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -454,6 +455,22 @@ type Decision struct {
 	// matched are Overruled, after the response too.
 	Trusted  string `json:"trusted,omitempty"`
 	deferred []int
+}
+
+// What stops a request for no reason of its own: the waiting room, and
+// everyone being challenged for a while (matches of the source "state").
+const (
+	RuleWaitingRoom = "waiting-room"
+	RuleUnderAttack = "under-attack"
+)
+
+// ForEveryone says whether d stops a request as it does every visitor's: it
+// waits in the waiting room, or everyone is challenged. Only one the rules
+// let through comes to either, so it says nothing against the client.
+func (d *Decision) ForEveryone() bool {
+	return d.Action == ActionChallenge && slices.ContainsFunc(d.Matches, func(m Match) bool {
+		return m.Source == "state" && (m.Rule == RuleWaitingRoom || m.Rule == RuleUnderAttack)
+	})
 }
 
 // tally accumulates the effect of matches for one view (enforced or shadow).

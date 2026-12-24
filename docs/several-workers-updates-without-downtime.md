@@ -124,6 +124,11 @@ Caddy terminates TLS and sends `X-Forwarded-For`: certificates without any
 work, at the price of JA4, the HTTP/2 and TCP fingerprints and the round
 trip signals.
 
+With another HTTPS port than 443, Caddy has to know what visitors use: it
+sends them there from http and names the port for HTTP/3. `setup.sh` asks.
+If they type the port, it is in the site's address
+(`shop.example.com:8443`); if a router forwards 443 to it, it is not.
+
 **Hardened as shipped.** None of them names itself or its version:
 
 - HAProxy, nginx and Traefik answer no HTTP of their own on these ports, and

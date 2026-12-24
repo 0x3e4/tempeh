@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/fingerprint"
 )
 
 // SessionPath is an answer that starts a session without a login of
@@ -124,31 +125,13 @@ type device struct {
 	ja4 [2]uint64 // over TCP, over QUIC
 }
 
-func fingerprint(s string) uint64 {
+func hashed(s string) uint64 {
 	if s == "" {
 		return 0
 	}
 	h := fnv.New64a()
 	h.Write([]byte(s))
 	return max(h.Sum64(), 1)
-}
-
-// deviceJA4 is what of a JA4 stays the same for one browser: the protocol,
-// the TLS version and the cipher suites it offers. The extensions do not:
-// a resumed session adds pre_shared_key, and a WebSocket offers another
-// ALPN. A browser's JA4 over QUIC (HTTP/3, which it takes up after the
-// login) is another than over TCP, so the protocol picks its slot.
-func deviceJA4(ja4 string) (string, int) {
-	slot := 0
-	if strings.HasPrefix(ja4, "q") {
-		slot = 1
-	}
-	a, rest, ok := strings.Cut(ja4, "_")
-	b, _, _ := strings.Cut(rest, "_")
-	if !ok || len(a) != 10 || b == "" {
-		return ja4, slot
-	}
-	return a[:3] + a[4:6] + "_" + b, slot
 }
 
 func newDevice(d Device) device {
@@ -160,8 +143,11 @@ func newDevice(d Device) device {
 // see says whether a request's Device is another than the session's, and
 // keeps what the session had not seen of it yet, unless it is another.
 func (d *device) see(r Device) (changed bool) {
-	key, i := deviceJA4(r.JA4)
-	ua, ja4 := fingerprint(r.UA), fingerprint(key)
+	i := 0
+	if fingerprint.OverQUIC(r.JA4) {
+		i = 1
+	}
+	ua, ja4 := hashed(r.UA), hashed(fingerprint.Stable(r.JA4))
 	changed = ua != 0 && d.ua != 0 && ua != d.ua || ja4 != 0 && d.ja4[i] != 0 && ja4 != d.ja4[i]
 	if !changed {
 		d.ua = cmp.Or(d.ua, ua)
@@ -293,10 +279,10 @@ func (t *Tracker) StartSessions(setCookies []string, account, client, swarm stri
 func newSession(name, path, domain, id, account, client, swarm string, dev Device, via string, now time.Time) *session {
 	ss := &session{name: name, path: path, domain: strings.ToLower(domain), origin: id, account: account,
 		client: client, swarm: swarm, dev: newDevice(dev), via: via, start: now}
-	if v := fingerprint(client); v != 0 {
+	if v := hashed(client); v != 0 {
 		ss.clients = []uint64{v}
 	}
-	if v := fingerprint(dev.UA); v != 0 {
+	if v := hashed(dev.UA); v != 0 {
 		ss.uas = []uint64{v}
 	}
 	return ss
@@ -394,8 +380,8 @@ func (s *sessions) carried(id string, ss *session, client string, dev Device, no
 		return list, len(list) > most
 	}
 	var many, manyUAs bool
-	ss.clients, many = note(ss.clients, fingerprint(client), maxSessionClients)
-	ss.uas, manyUAs = note(ss.uas, fingerprint(dev.UA), maxSessionUAs)
+	ss.clients, many = note(ss.clients, hashed(client), maxSessionClients)
+	ss.uas, manyUAs = note(ss.uas, hashed(dev.UA), maxSessionUAs)
 	if many || manyUAs {
 		s.share(id, now)
 		return true

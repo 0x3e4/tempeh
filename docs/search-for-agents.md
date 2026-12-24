@@ -118,6 +118,10 @@ agent_search:
   dir: ""            # default: agent-search next to state.bans_file
 ```
 
+The indexes need a place on disk. With neither `dir` nor
+`state.bans_file` there is no search; tempeh says so when it starts and
+`tempeh check` does, too.
+
 robots.txt is read as RFC 9309 has it: none (a 4xx) allows everything,
 one that cannot be read (a 5xx, no answer) allows nothing and the crawl
 waits, a redirect on the host is followed. A path is checked against it

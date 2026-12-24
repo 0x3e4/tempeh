@@ -1,8 +1,11 @@
 package api
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,5 +48,30 @@ func TestRepeatOffenderStartsOver(t *testing.T) {
 	left := e.a.Edge.Bans.List()
 	if e.a.Edge.Offenders.Count(key) != 0 || len(left) != 1 || left[0].ID != mine.ID {
 		t.Fatalf("after forgiving: count %d, bans %+v", e.a.Edge.Offenders.Count(key), left)
+	}
+
+	// Taking a client off the kernel's list says the same: it is fine. So
+	// does unblocking one that only tempeh's ban is left of.
+	var audit syncBuffer // names the bans it lifted
+	e.a.Log = slog.New(slog.NewJSONHandler(&audit, nil))
+	const unblock = "/v1/blocklist?prefix=198.51.100.7/32"
+	for _, listed := range []bool{true, false} {
+		b := offend()
+		if listed {
+			e.a.Edge.Blocklist.Add(state.KernelPrefix(addr), time.Minute, "reputation")
+		}
+		if code := e.call("DELETE", unblock, "admin", nil, nil); code != http.StatusNoContent {
+			t.Fatalf("unblock (on the list %v): %d", listed, code)
+		}
+		if !strings.Contains(fmt.Sprint(audit.lines()), "ban_id:"+b.ID) {
+			t.Errorf("the audit log does not name the ban %s: %s", b.ID, audit.lines())
+		}
+		left := e.a.Edge.Bans.List()
+		if e.a.Edge.Blocklist.Len() != 0 || e.a.Edge.Offenders.Count(key) != 0 || len(left) != 1 || left[0].ID != mine.ID {
+			t.Fatalf("after unblocking (on the list %v): count %d, bans %+v", listed, e.a.Edge.Offenders.Count(key), left)
+		}
+	}
+	if code := e.call("DELETE", unblock, "admin", nil, nil); code != http.StatusNotFound {
+		t.Errorf("unblocking one only an operator banned: %d", code)
 	}
 }

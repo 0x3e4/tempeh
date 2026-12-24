@@ -23,7 +23,7 @@ type BotRule struct {
 	Category string    `json:"category"`
 	Action   string    `json:"action"`
 	By       string    `json:"by,omitempty"`
-	Added    time.Time `json:"added"`
+	Added    time.Time `json:"added,omitzero"` // not of one set in tempeh.yaml
 }
 
 // maxBotRules bounds the store: there are only so many categories.

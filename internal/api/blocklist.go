@@ -84,14 +84,17 @@ func (a *API) removeBlock(w http.ResponseWriter, r *http.Request) {
 	}
 	p = p.Masked()
 	note(r, "prefix", a.shown(p.String()))
-	if !a.Edge.Blocklist.Remove(p) {
+	one := p == state.KernelPrefix(p.Addr()) // one client, no wider range
+	if !a.Edge.Blocklist.Remove(p) && !(one && a.offenderBanned(p.Addr())) {
 		writeErr(w, http.StatusNotFound, "not on the escalation list (bans are removed with DELETE /v1/bans/{id})")
 		return
 	}
-	// Unblocking means "this client is fine": clear its reputation too, or
-	// its next request would be judged by the old penalty and re-escalated.
-	if p == state.KernelPrefix(p.Addr()) {
-		a.Edge.Tracker.Forgive(p.Addr())
+	// Unblocking means "this client is fine": its reputation and the bans
+	// tempeh made for it go too, or it would stay refused, and its next
+	// request would be judged by the old penalty and escalated again.
+	if one {
+		a.startsOver(w, r, p.Addr())
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

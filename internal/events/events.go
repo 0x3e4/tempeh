@@ -177,6 +177,8 @@ type Log struct {
 	cluster   *cluster.Cluster
 	stream    *cluster.Stream
 	streamPos string
+	// streamFailed: the last read of the stream failed, and the log said so.
+	streamFailed bool
 	// fresh: this worker's log was empty when it opened (a new disk), so
 	// its earlier decisions are only in the stream.
 	fresh bool

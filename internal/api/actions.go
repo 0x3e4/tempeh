@@ -1015,8 +1015,7 @@ func (a *API) forgiveClient(w http.ResponseWriter, r *http.Request) {
 	if a.Edge.Blocklist != nil {
 		a.Edge.Blocklist.Remove(state.KernelPrefix(addr))
 	}
-	a.startOver(addr)
-	w.WriteHeader(http.StatusNoContent)
+	a.startsOver(w, r, addr)
 }
 
 // allowClient adds a rule that lets an address through, for good and past

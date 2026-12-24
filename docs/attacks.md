@@ -68,6 +68,11 @@ password) found nothing that got through. And what one of your own
 `allow` rules let through (your git server, a webhook another rule takes
 for an attack) is part of no attack at all.
 
+Nor is what stops every visitor: a place in the
+[waiting room](waiting-room.md), or the challenge while
+[everyone is challenged](changing-things-from-the-dashboard.md#bypass-and-under-attack). A visitor there is part of an
+attack only when a rule in shadow would have stopped them, too.
+
 ## What is new
 
 An attack is marked *new* for:

@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	"github.com/0x3e4/tempeh/internal/cluster"
@@ -93,6 +94,12 @@ func (l *Log) followStream(fn func(*Event)) {
 	p := &streamPager{l: l, start: l.streamPos}
 	for {
 		ev, err := p.next(ctx)
+		// Said once, not at every try: the others' decisions are missing here
+		// until it works again.
+		if err != nil && !l.streamFailed {
+			slog.Warn("the other workers' decisions cannot be read from redis; they are missing here until it works again", "err", err)
+		}
+		l.streamFailed = err != nil
 		if ev == nil || err != nil {
 			break
 		}

@@ -256,9 +256,9 @@ connected) and its TLS handshake, of the `opened` answers that had one;
 `wait_ms` the wait for an answer beyond its share of those.
 `status_4xx` and `status_5xx` count its answers of those classes, per
 minute and day like the times, by the status it sent: a response tempeh
-withheld (`limits.session_cookies`) is its own 502 to the client, not
-the upstream's. Minutes and days kept before tempeh counted them have no classes and
-read as none. `upstream_status_codes` has the codes the upstream
+withheld (`limits.session_cookies`, `websocket-not-switched`) is its own
+502 to the client, not the upstream's. Minutes and days kept before tempeh
+counted them have no classes and read as none. `upstream_status_codes` has the codes the upstream
 sent, where `status_codes` has tempeh's own answers too.
 
 A decision keeps it in `upstream` (`ms`, `status`, `opened`, `connect_ms`,
@@ -433,7 +433,7 @@ one 401.
 | `GET /v1/openapi/draft?api=` | viewer | what was learned, as an OpenAPI 3.1 document to download |
 | `GET /v1/openapi/apis` | viewer | `openapi.apis` as tempeh.yaml holds it, with its `version`, and whether tempeh writes the file |
 | `POST /v1/openapi/apis`, `PUT/DELETE /v1/openapi/apis/{name}` | admin | add an API, change one where it stands, take one out: `{"api": {...}, "version": "..."}`, `DELETE` with `?version=`; the document from the upstream only ([APIs on the dashboard](apis-openapi.md#apis-on-the-dashboard)) |
-| `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category, and the bots tempeh knows |
+| `GET /v1/bots`, `PUT/DELETE /v1/bots/{category}` | viewer / admin | what happens to the bots of each category (`added` only where a person set it, not for `bots` in tempeh.yaml), and the bots tempeh knows |
 | `GET/POST /v1/routes`, `DELETE /v1/routes/{host}` | viewer / admin | where hosts go |
 | `GET/POST /v1/servers` | viewer / operator | the upstream addresses drained or in maintenance ([Draining and maintenance](routes-and-backends.md#draining-and-maintenance)) |
 | `GET /v1/cache`, `POST /v1/cache/purge` | viewer / operator | the hosts the [cache](caching.md#caching) keeps, what this worker holds, the purges of the last hour; a purge `{"host": "www.example.com", "path": "/assets/"}` (`*` every host, `*.domain`) for every worker |
@@ -461,7 +461,7 @@ one 401.
 | `GET /v1/patterns?window=1h` | viewer | [rules suggested](anomalies.md#patterns-rules-from-an-attack) from what the suspicious requests had in common and good ones did not, each with its rule if added already |
 | `GET /v1/tls/names` | viewer | the names of the cipher suites, extensions and signature algorithms tempeh knows, by 4-digit hex code, and which cipher suites are weak ([The TLS hello](client-signals.md#the-tls-hello)) |
 | `GET /v1/blocklist?since=&wait=30s` | viewer | kernel blocklist (long poll), used by `tempeh enforce` |
-| `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client and reset its reputation |
+| `DELETE /v1/blocklist?prefix=` | operator | unblock an escalated client: reset its reputation and lift the bans tempeh made for it |
 | `GET/POST /v1/tokens`, `DELETE /v1/tokens/{id}` | admin | the [tokens made with a role](#tokens-with-a-role), never their hashes |
 | `GET /v1/mcp/grants`, `DELETE /v1/mcp/grants/{id}` | admin | the [MCP grants](mcp-access-to-tempeh.md#grants) people gave clients, never their tokens; with `dashboard.mcp` |
 | `GET /v1/mcp/proposals`, `POST /v1/mcp/proposals/{id}/reject` | admin | what [MCP clients proposed](mcp-access-to-tempeh.md#proposals); confirmed only on the dashboard |

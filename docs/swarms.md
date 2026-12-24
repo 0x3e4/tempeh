@@ -62,8 +62,9 @@ request through another address never shows a valid one, even if it keeps
 a cookie jar.
 
 - **No id in it:** only when it was issued, sealed with tempeh's key and
-  bound to the client's network (/24, /64), TLS fingerprint, User-Agent
-  and host, like the challenge's clearance. Two people in one network with
+  bound to the client's network (/24, /64), TLS software, User-Agent
+  and host, like the [challenge's clearance](challenges.md#the-clearance-cookie),
+  for HTTP/2 and HTTP/3 each. Two people in one network with
   the same browser get the same binding. The upstream never sees it.
 - **Only page loads** get it (navigations, as for the error pages), and
   only responses a shared cache can't store (`Cache-Control` without
@@ -78,7 +79,9 @@ a cookie jar.
 Each new address of a rotating scraper starts with a clean reputation; its
 swarm doesn't. `swarm.blocked` is the share of the swarm's requests tempeh
 blocked or challenged in the last minute, `swarm.penalty` what its clients
-earned, decaying like their own. A swarm with a penalty stays in memory
+earned, decaying like their own. A place in the waiting room, or the
+challenge while everyone is challenged, does not count: it stops people as
+it stops anyone. A swarm with a penalty stays in memory
 while it is idle, so a scraper that pauses doesn't come back clean either.
 
 ```yaml

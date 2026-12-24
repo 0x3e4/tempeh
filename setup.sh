@@ -556,11 +556,25 @@ if [ "$tlsmode" = 3 ] && { [ "$cdn" = none ] || [ "$ownproxy" = y ]; } && [ -n "
 fi
 http_port=80
 https_port=443
+caddy_port=443 # where Caddy serves the names: the port browsers use
 bind=0.0.0.0
 if [ "$publish" = y ]; then
   number http_port "Public HTTP port" 80 1 65535
   if [ "$tlsmode" != 3 ]; then
     number https_port "Public HTTPS port" 443 1 65535
+  fi
+  # Caddy names its port to browsers (the redirect from http, HTTP/3) and
+  # cannot know what Docker publishes it as.
+  if [ "$lb" = caddy ] && [ "$https_port" != 443 ]; then
+    say "Caddy sends visitors from http to https and has to know the port they use."
+    # Let's Encrypt only knocks at 80 and 443: with neither here, they are forwarded.
+    typed=y
+    [ "$caddytls" != 1 ] || [ "$http_port" = 80 ] || typed=n
+    yesno typed "Do they use $https_port, as in https://name:$https_port/ (n: a router forwards 443 to it)?" "$typed"
+    if [ "$typed" = y ]; then
+      caddy_port=$https_port
+      [ "$caddytls" != 1 ] || [ "$http_port" = 80 ] || say "Note: Let's Encrypt checks a name on port 80 or 443. Forward port 80 to $http_port here, or there will be no certificate."
+    fi
   fi
   ask bind "Address to listen on (0.0.0.0: all)" "0.0.0.0"
 fi
@@ -969,7 +983,8 @@ case $lb in
         say "}"
         say ""
       fi
-      printf '%s {\n' "$(printf '%s' "$hosts" | tr ',' ' ' | sed 's/  */ /g; s/^ //; s/ $//; s/ /, /g')"
+      if [ "$caddy_port" = 443 ]; then at_port=; else at_port=":$caddy_port"; fi
+      printf '%s {\n' "$(printf '%s' "$hosts" | tr ',' ' ' | sed "s/  */ /g; s/^ //; s/ \$//; s/ /$at_port, /g")$at_port"
       [ "$caddytls" = 1 ] || say "	tls internal"
       say "	header -Server"
       say "	header -Via"
@@ -1131,8 +1146,8 @@ keep compose.yml
       say "    ports:"
       if [ "$lb" = caddy ]; then
         say "      - \"$bind:$http_port:80\""
-        say "      - \"$bind:$https_port:443\""
-        say "      - \"$bind:$https_port:443/udp\" # HTTP/3"
+        say "      - \"$bind:$https_port:$caddy_port\""
+        say "      - \"$bind:$https_port:$caddy_port/udp\" # HTTP/3"
       else
         say "      - \"$bind:$http_port:8080\""
         [ "$tlsmode" != 1 ] || say "      - \"$bind:$https_port:8443\""

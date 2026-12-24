@@ -25,11 +25,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Of tempeh's own bans in one IPv6 /48 at most eight are for the list; the others are held back as `crowded`.
 - `POST /v1/edge-push/sync` no longer answers 503 while another worker reads the list. Within a minute of the last look, or while Cloudflare has put tempeh off, it answers with that look.
 - An entry tempeh did not make is in `look.example`, not in `look.error`.
+- A browser that asks for a WebSocket and gets a page from the upstream gets a 502: it would not show the page, only a script posing as a browser would.
+- After the update every visitor who solved a challenge solves one more, and the visitor cookies start anew, as both are bound to a client in another way. Update the workers of a cluster soon after each other: until then the old and the new ones do not take each other's cookies.
+- With [`login.unusual`](docs/logins.md) each account's devices are learned again after the update.
+- `tempeh ctl unblock` and `DELETE /v1/blocklist` also lift the ban tempeh made for a repeat offender, and the command names the bans that still cover the address.
+- `tempeh ctl ban` refuses what is no address, range, JA4 or swarm id. A mistyped address was banned as a fingerprint nobody has.
+- `added` is missing in `GET /v1/bots` for what tempeh.yaml sets, where it was the year 1.
 
 ### Fixed
 
 - `notify.events` in tempeh.yaml takes `login_unusual` and `page_script`, as the docs said. tempeh did not start with them.
 - Workers whose settings name two lists no longer read both again and again.
+- In a new cluster with Redis the workers see each other's decisions. They did not until the first day of statistics was kept, and said nothing of it; a read that fails is now logged.
+- A solved [challenge](docs/challenges.md#the-clearance-cookie) lasts for its time. A browser was challenged again with nearly every new connection, as a resumed TLS session changes its JA4, and its WebSockets were refused. A browser that takes up HTTP/3 solves one more, then has both.
+- Browsers over HTTP/3 no longer score as [scripts that pose as one](docs/client-signals.md#the-tls-hello) (`ua-tls-mismatch`), nor do their WebSockets, which Chrome's score could block.
+- Waiting visitors, and those challenged because everyone is, no longer appear as an [attack](docs/attacks.md), count against their swarm, or are looked up with the reputation services.
+- [Endpoints the document lacks](docs/apis-openapi.md#endpoints-the-document-lacks) follow the document as it is now, not as it was when the endpoint was first called.
+- A reload no longer says that `login.endpoints` needs a restart when nothing changed.
+- `tempeh ctl sigma add - -mode enforce` takes the mode. It was left out without a word when the rule came from standard input.
+- tempeh says so when `agent_search.hosts` is set but there is nowhere to keep the indexes.
+- `./setup.sh` with Caddy and another HTTPS port than 443: Caddy sends visitors to the port they use.
 - On the dashboard, *Rules* and *System → Status* show all of theirs as soon as you open them, not up to 15 seconds later.
 
 ## [0.54.0] - 2026-12-23

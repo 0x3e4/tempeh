@@ -18,7 +18,7 @@ run only when asked:
   and reports how much of it loads.
 
 **Performance.** With the default policies plus all 88 SigmaHQ webserver
-rules, evaluation takes about 100 µs per request on one core
+rules, evaluation takes about 0.2 ms per request on one core
 (`make bench`). The Aho–Corasick prefilter of the Sigma rules took about
 30% off it; most of what is left is the CEL policies.
 

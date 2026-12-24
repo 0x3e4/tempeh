@@ -2,6 +2,7 @@ package fingerprint
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +122,65 @@ func TestALPNCode(t *testing.T) {
 		if got := alpnCode(alpn); got != want {
 			t.Errorf("alpnCode(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// What stays of a JA4: one browser resumes its TLS session, opens a
+// WebSocket, and takes up HTTP/3.
+func TestStable(t *testing.T) {
+	for _, c := range []struct{ name, ja4, want string }{
+		{"chrome", "t13d1517h2_8daaf6152771_cb7bf5808d99", "t1315_8daaf6152771"},
+		{"chrome, resumed", "t13d1518h2_8daaf6152771_e2d80978ab2e", "t1315_8daaf6152771"},
+		{"chrome, a websocket", "t13d1517h1_8daaf6152771_c4a234726a38", "t1315_8daaf6152771"},
+		{"firefox", "t13d1517h2_8daaf6152771_3cbfd9057e0d", "t1315_8daaf6152771"},
+		{"firefox, a websocket", "t13d1516h1_8daaf6152771_e6d2851837fd", "t1315_8daaf6152771"},
+		{"chrome over quic", "q13d0313h3_55b375c5d22e_b0954bf1abdf", "q1303_55b375c5d22e"},
+		{"curl", "t13i2011h1_2b729b4bf6f3_36bf25f296df", "t1320_2b729b4bf6f3"},
+		{"none", "", ""},
+		{"another form", "771,4865-4866,0-23,29,0", "771,4865-4866,0-23,29,0"},
+	} {
+		if got := Stable(c.ja4); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+		if got := OverQUIC(c.ja4); got != strings.HasPrefix(c.name, "chrome over quic") {
+			t.Errorf("%s: over QUIC %v", c.name, got)
+		}
+	}
+}
+
+// One browser over one transport, whatever the connection; not a script that
+// only offers its cipher suites.
+func TestSoftware(t *testing.T) {
+	const (
+		ja4    = "t13d1517h2_8daaf6152771_cb7bf5808d99"
+		chrome = "t13d1517h2_002f_0005,001b,44cd_0403,0804"
+	)
+	same := Software(ja4, chrome, true)
+	for name, got := range map[string]string{
+		"resumed":     Software("t13d1518h2_8daaf6152771_e2d80978ab2e", "t13d1518h2_002f_0005,001b,0029,44cd_0403,0804", true),
+		"a websocket": Software("t13d1517h1_8daaf6152771_c4a234726a38", "t13d1517h1_002f_0005,001b,0029_0403,0804", true),
+	} {
+		if got != same {
+			t.Errorf("%s: %q, want %q", name, got, same)
+		}
+	}
+	for name, got := range map[string]string{
+		"other signature algorithms": Software(ja4, "t13d1517h2_002f_0005,001b,44cd_0804,0403", true),
+		"no GREASE":                  Software(ja4, chrome, false),
+		"a record size limit":        Software(ja4, "t13d1517h2_002f_0005,001b,001c,44cd_0403,0804", true),
+		"no signature algorithms":    Software(ja4, "t13d1517h2_002f_0005,001b,44cd", true),
+	} {
+		if got == same {
+			t.Errorf("%s: the same software", name)
+		}
+	}
+	// Firefox, as tempeh read it: a page load, and its WebSocket resuming the session.
+	page := Software("t13d1517h2_8daaf6152771_3cbfd9057e0d", "t13d1517h2_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,001b,001c,0022,0023,002b,002d,0033,fe0d,ff01_0403,0503,0603,0804,0805,0806,0401,0501,0601,0203,0201", false)
+	socket := Software("t13d1516h1_8daaf6152771_e6d2851837fd", "t13d1516h1_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,001c,0022,0029,002b,002d,0033,fe0d,ff01_0403,0503,0603,0804,0805,0806,0401,0501,0601,0203,0201", false)
+	if page != socket {
+		t.Errorf("firefox: %q, its websocket %q", page, socket)
+	}
+	if got := Software(ja4, "", false); got != Stable(ja4) {
+		t.Errorf("the JA4 alone: %q", got)
 	}
 }

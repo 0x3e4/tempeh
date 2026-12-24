@@ -26,6 +26,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/0x3e4/tempeh/internal/fingerprint"
 )
 
 // Reasons a login is unusual (login.unusual).
@@ -76,12 +78,13 @@ type Place struct {
 }
 
 // DeviceKey is what Place.Device holds: a hash of the browser family and
-// the TLS fingerprint, "" when neither is known.
+// what of the TLS fingerprint stays the same for one browser, "" when
+// neither is known.
 func DeviceKey(family, ja4 string) string {
 	if family == "" && ja4 == "" {
 		return ""
 	}
-	return strconv.FormatUint(fingerprint(family+"\x00"+ja4), 36)
+	return strconv.FormatUint(hashed(family+"\x00"+fingerprint.Stable(ja4)), 36)
 }
 
 // Judgement is what tempeh says of a login's place for its account.

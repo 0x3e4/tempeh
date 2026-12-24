@@ -651,6 +651,9 @@ func New(endpoints []Endpoint, window time.Duration, key []byte) *Tracker {
 	for _, tb := range []*table{&t.clients, &t.accounts, &t.swarms, &t.global} {
 		tb.init(window, 1, maxKeys)
 	}
+	// Its own copy: the slots are no setting, and in the configuration's they
+	// would look like one that changed on every reload.
+	endpoints = slices.Clone(endpoints)
 	for i := range endpoints {
 		e := &endpoints[i]
 		if e.Concurrency > 0 {

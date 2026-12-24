@@ -36,6 +36,7 @@ func TestKnownJudge(t *testing.T) {
 		dev  bool
 	}{
 		{"home", home, nil, false, false},
+		{"home, its TLS session resumed", Place{Country: "AT", ASN: 8447, Device: DeviceKey("chrome", "t13d1517h2_8daaf6152771_b0da82dd1658")}, nil, false, false},
 		{"another network at home", Place{Country: "AT", ASN: 1764, Device: home.Device}, nil, true, false},
 		{"another device at home", Place{Country: "AT", ASN: 8447, Device: DeviceKey("firefox", "t13d1715h2_5b57614c22b0_3d5424432f57")}, nil, false, true},
 		{"abroad", abroad, []string{NewCountry}, true, false},

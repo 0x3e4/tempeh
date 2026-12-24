@@ -65,6 +65,15 @@ func (c *Config) AgentSearchDir() string {
 	return filepath.Join(filepath.Dir(c.State.BansFile), "agent-search")
 }
 
+// AgentSearchWarnings says when hosts are to be searched and there is
+// nowhere to keep their indexes: the search is off then.
+func (c *Config) AgentSearchWarnings() []string {
+	if len(c.AgentSearchHosts()) == 0 || !c.Features.AgentSearchOn() || c.AgentSearchDir() != "" {
+		return nil
+	}
+	return []string{"agent_search.hosts is set, but the search is off: tempeh has nowhere to keep the indexes (set agent_search.dir, or state.bans_file, next to which they go)"}
+}
+
 // AgentSearchEvery is how long a page waits for the next in a crawl.
 func (c *Config) AgentSearchEvery() time.Duration {
 	if c.AgentSearch.Rate <= 0 {

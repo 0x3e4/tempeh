@@ -1,9 +1,8 @@
 package edge
 
 import (
-	"crypto/hmac"
-	"encoding/binary"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,13 +13,10 @@ import (
 // The visitor cookie tells a client that comes back from one that doesn't.
 // A browser keeps it and sends it with its next requests; a scraper that
 // takes every request through another address, or keeps no cookies, never
-// shows a valid one. It is: when it was issued (8), binding (16), MAC. It
-// holds no id: two visitors in one network with the same browser get the
-// same binding.
-const (
-	visitorCookie = "tempeh_visit" // the default name, visitor_cookie.name
-	visitorSize   = 8 + 16
-)
+// shows a valid one. It is: an entry (its time when it was issued) for each
+// transport the client came over, MAC. It holds no id: two visitors in one
+// network with the same browser get the same binding.
+const visitorCookie = "tempeh_visit" // the default name, visitor_cookie.name
 
 // visitorAge is the visitor cookie's lifetime, or 0 when it is off.
 func visitorAge(cfg *config.Config) time.Duration {
@@ -32,34 +28,28 @@ func visitorAge(cfg *config.Config) time.Duration {
 
 // returning reports whether the request carries a visitor cookie that
 // tempeh gave this client (its network, TLS fingerprint, User-Agent and
-// host) within the cookie's lifetime.
-func (s *Server) returning(r *http.Request, req *engine.Request, now time.Time) bool {
+// host) within the cookie's lifetime, and what the cookie holds.
+func (s *Server) returning(r *http.Request, req *engine.Request, now time.Time) (bool, []entry) {
 	lim := s.limits.Load()
 	age := lim.visitor
 	if age == 0 {
-		return false
+		return false, nil
 	}
 	c, err := r.Cookie(lim.visitorName)
 	if err != nil {
-		return false
+		return false, nil
 	}
-	data, ok := s.open("visit", c.Value, visitorSize)
-	if !ok {
-		return false
-	}
-	issued := time.Unix(int64(binary.BigEndian.Uint64(data)), 0)
-	if issued.After(now.Add(time.Minute)) || now.Sub(issued) > age {
-		return false
-	}
-	return hmac.Equal(data[8:], binding(req))
+	es := slices.DeleteFunc(s.openEntries("visit", c.Value), func(e entry) bool {
+		return e.time().After(now.Add(time.Minute)) || now.Sub(e.time()) > age
+	})
+	b := binding(req)
+	return slices.ContainsFunc(es, func(e entry) bool { return e.of(b) }), es
 }
 
-// visitorToken seals a visitor cookie for the client of req.
-func (s *Server) visitorToken(req *engine.Request, now time.Time) string {
-	data := make([]byte, visitorSize)
-	binary.BigEndian.PutUint64(data, uint64(now.Unix()))
-	copy(data[8:], binding(req))
-	return s.seal("visit", data)
+// visitorToken seals a visitor cookie for the client of req, which sent one
+// with the entries before.
+func (s *Server) visitorToken(req *engine.Request, now time.Time, before []entry) string {
+	return s.sealEntries("visit", newEntry(req, now), before)
 }
 
 // sharedCacheable reports whether a cache in front of tempeh (a CDN) may

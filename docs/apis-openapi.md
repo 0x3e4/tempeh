@@ -261,7 +261,9 @@ learned.
 
 An endpoint clients use that the document does not have is marked: an API
 nobody wrote down (a *shadow API*), an old version still in use, or a
-document behind the code. `tempeh ctl openapi` counts them per API.
+document behind the code. `tempeh ctl openapi` counts them per API. The
+document as it is now decides: once it has the endpoint, or lost it, the
+mark follows with the next read of the document.
 
 On the *apis* page an endpoint opens the decisions of its operation. For
 one the document lacks, it opens all the API's requests the document lacks

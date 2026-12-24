@@ -257,7 +257,7 @@ No rule acts on it by itself. Two to start from, in shadow:
 
 **What it keeps.** Per account pseudonym: how many good logins, when the
 last was and from which country, and for each country, network number, and device (a hash of
-the browser family and the TLS fingerprint) when it was last seen, at
+the browser family and the part of the JA4 that [stays put](#sessions-after-the-login)) when it was last seen, at
 most 16, 32 and 16. Never a name, never an address. It is kept every hour
 and as tempeh stops, in `login-known.json.gz` next to `login.key` (whose
 pseudonyms it holds) and, with [Redis](several-hosts-redis.md#several-hosts-redis),

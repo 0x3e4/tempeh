@@ -800,6 +800,10 @@ type Challenge struct {
 	// sends it with the answer (challenge.checks).
 	Checks bool
 	Path   string // where the answer goes
+	// Again: the visitor solved one a moment ago that does not count here
+	// (HTTP/3 taken up since). The page asks again, where it would say that
+	// its cookie does not come back.
+	Again bool
 	// Refresh is where the page moves on to after Wait seconds, without
 	// JavaScript; "" without the wait.
 	Refresh string

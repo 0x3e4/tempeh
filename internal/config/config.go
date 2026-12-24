@@ -1959,7 +1959,8 @@ type Diagnostics struct {
 	PolicyErrors []error
 	// PolicyWarnings names rules that would refuse ordinary large requests
 	// (policy.CostWarnings), APIs whose requests can go to several routes
-	// (APIRouteWarnings) and role entries without a kind (RoleWarnings).
+	// (APIRouteWarnings), role entries without a kind (RoleWarnings) and a
+	// search that has nowhere to keep its indexes (AgentSearchWarnings).
 	PolicyWarnings []string
 	Sigma          *sigma.Report
 	Policies       int
@@ -2090,7 +2091,7 @@ func (c *Config) BuildRules(modes map[string]engine.Mode, more []state.RuleExcep
 	rules, back := standBack(rules, twins)
 	d.Policies -= all - len(rules)
 	// Measured on the modes the rules run with.
-	d.PolicyWarnings = append(append(append(policy.CostWarnings(rules), policy.TypeWarnings(rules)...), c.APIRouteWarnings()...), c.RoleWarnings()...)
+	d.PolicyWarnings = slices.Concat(policy.CostWarnings(rules), policy.TypeWarnings(rules), c.APIRouteWarnings(), c.RoleWarnings(), c.AgentSearchWarnings())
 	rs := engine.NewRuleSet(rules, c.Thresholds.Thresholds)
 	rs.Files, rs.FilesErr, rs.StoodBack = files, ferr, back
 	rs.Hosts = c.thresholdHosts

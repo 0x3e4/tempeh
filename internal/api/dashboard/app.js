@@ -5443,7 +5443,7 @@
         el("td", { class: "bot-cat" }, el("span", {}, catName(cat)), el("span", { class: "meta" }, desc)),
         el("td", { class: "num opt--tiny" }, bots.stats ? fmt(counts.get(cat) || 0) : ""),
         el("td", {}, pick(cat)),
-        anySet ? el("td", { class: "meta opt nowrap" }, r ? clean((r.by ? r.by + ", " : "") + since(r.added)) : "") : null);
+        anySet ? el("td", { class: "meta opt nowrap" }, r ? clean([r.by, r.added && since(r.added)].filter(Boolean).join(", ")) : "") : null);
     }, { cls: "compact bots-table", label: tr("Category pages") }));
     renderBotDirectory();
     renderBotScore();

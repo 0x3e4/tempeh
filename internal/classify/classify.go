@@ -6,6 +6,7 @@ package classify
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"math"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/0x3e4/tempeh/internal/engine"
+	"github.com/0x3e4/tempeh/internal/fingerprint"
 )
 
 // Categories of clients.
@@ -252,9 +254,15 @@ const (
 // sends over HTTPS and this request lacks. HTTP clients that copy a
 // browser's User-Agent rarely copy these too. Versions older than the ones
 // that send them (an iPhone stuck on iOS 15, say) are left alone, and so is
-// plain HTTP, where browsers send none of them.
+// plain HTTP, where browsers send none of them. With a WebSocket Chrome
+// sends neither Sec-Fetch nor its client hints, only br, and what WebKit
+// sends there is not known.
 func gaps(r *engine.Request, fam, lua string) []string {
 	if !r.Client.ClaimsBrowser || r.Scheme != "https" {
+		return nil
+	}
+	socket := WebSocket(r)
+	if socket && (fam == "safari" || onIOS(lua)) {
 		return nil
 	}
 	chromium := fam == "chrome" || fam == "edge" || fam == "opera"
@@ -272,14 +280,14 @@ func gaps(r *engine.Request, fam, lua string) []string {
 		return nil
 	}
 	var out []string
-	if r.Header("sec-fetch-site") == "" || r.Header("sec-fetch-mode") == "" {
+	if !socket && (r.Header("sec-fetch-site") == "" || r.Header("sec-fetch-mode") == "") {
 		out = append(out, GapSecFetch)
 	}
 	if !hasToken(r.Header("accept-encoding"), "br") {
 		out = append(out, GapBrotli)
 	}
 	// Chrome on iOS is Safari underneath and sends no client hints.
-	if chromium && !strings.Contains(lua, "crios/") && r.Header("sec-ch-ua") == "" {
+	if !socket && chromium && !strings.Contains(lua, "crios/") && r.Header("sec-ch-ua") == "" {
 		out = append(out, GapClientHints)
 	}
 	return out
@@ -334,6 +342,12 @@ func agentCategory(purpose string) string {
 // handshake no such browser would produce. Current Chromium-based browsers
 // and Safari send GREASE values; all mainstream browsers offer HTTP/2 via
 // ALPN. A Python or Go client copying a Chrome User-Agent fails both.
+//
+// Two of a browser's connections look different. A WebSocket's offers
+// HTTP/1.1, so its ALPN says nothing. Over QUIC the protocol is HTTP/3, and
+// there is no GREASE to go by: what Chromium offers there and Go's stack
+// does not is certificate compression (0x001b). What WebKit offers over QUIC
+// is not known here, so nothing is said of it.
 func mismatch(r *engine.Request, fam string) bool {
 	if !r.Client.ClaimsBrowser || !r.TLS.Present {
 		return false
@@ -343,14 +357,20 @@ func mismatch(r *engine.Request, fam string) bool {
 		// browsers never produce that.
 		return r.TLS.Source == "edge"
 	}
-	if r.TLS.ALPN != "h2" {
+	quic := fingerprint.OverQUIC(r.TLS.JA4)
+	switch {
+	case quic && r.TLS.ALPN != "h3", !quic && r.TLS.ALPN != "h2" && !WebSocket(r):
 		return true
 	}
 	if r.TLS.Source != "edge" {
 		return false // GREASE is unknown for fingerprints from a proxy header
 	}
+	lua := strings.ToLower(r.Headers["user-agent"])
 	switch fam {
 	case "chrome", "edge", "opera", "safari":
+		if quic {
+			return fam != "safari" && !onIOS(lua) && lacksExtension(r.TLS.JA4R, "001b")
+		}
 		return !r.TLS.GREASE
 	case "firefox":
 		// Firefox sends no GREASE, but NSS (Firefox and its forks, on
@@ -359,14 +379,37 @@ func mismatch(r *engine.Request, fam string) bool {
 		// rustls do not: a Firefox User-Agent over another stack, as an
 		// agent framework's Go gateway re-sends it. Not on iOS, where
 		// Firefox is WebKit. Without the raw hello, nothing is said.
-		lua := strings.ToLower(r.Headers["user-agent"])
-		if strings.Contains(lua, "fxios/") || strings.Contains(lua, "iphone") || strings.Contains(lua, "ipad") || strings.Contains(lua, "ipod") {
-			return false
-		}
-		parts := strings.Split(r.TLS.JA4R, "_")
-		return len(parts) >= 3 && !slices.Contains(strings.Split(parts[2], ","), "001c")
+		return !onIOS(lua) && lacksExtension(r.TLS.JA4R, "001c")
 	}
 	return false
+}
+
+// onIOS reports whether a lowercased User-Agent is of a browser on iOS,
+// where each is WebKit, whatever its name.
+func onIOS(lua string) bool {
+	for _, s := range []string{"fxios/", "crios/", "edgios/", "iphone", "ipad", "ipod"} {
+		if strings.Contains(lua, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// lacksExtension reports whether a raw JA4 lists its hello's extensions and
+// ext is not among them.
+func lacksExtension(ja4r, ext string) bool {
+	parts := strings.Split(ja4r, "_")
+	return len(parts) >= 3 && !slices.Contains(strings.Split(parts[2], ","), ext)
+}
+
+// WebSocket reports whether a request opens a WebSocket as a browser does,
+// with the whole handshake (RFC 6455, 4.1). It is excused from checks that a
+// page load has to pass, so the edge lets no page out as its answer.
+func WebSocket(r *engine.Request) bool {
+	key, err := base64.StdEncoding.DecodeString(r.Header("sec-websocket-key"))
+	return r.Method == "GET" && r.Proto == "HTTP/1.1" &&
+		strings.EqualFold(r.Header("upgrade"), "websocket") && hasToken(r.Header("connection"), "upgrade") &&
+		r.Header("sec-websocket-version") == "13" && err == nil && len(key) == 16 && r.Header("origin") != ""
 }
 
 // h2Orders are the orders in which each browser engine sends the

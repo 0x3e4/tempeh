@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -148,6 +150,87 @@ func TestLearnUndocumented(t *testing.T) {
 	}
 	if st := set.Status()[0]; st.Learned != 3 || st.Undocumented != 2 {
 		t.Errorf("status %+v", st)
+	}
+}
+
+// An endpoint learned before the document had it is in it once it does, and
+// the other way round: what counts is the document as it is now, and the
+// requests from before count for the operation they were.
+func TestLearnDocumentChanges(t *testing.T) {
+	const head = `{"openapi":"3.1.0","info":{"title":"shop","version":"1"},"paths":{`
+	with := func(paths string) string { return head + paths + "}}" }
+	old := with(`"/items/{item_id}":{"get":{"operationId":"get_item"}}, "/files/{name}.json":{"get":{"operationId":"get_file"}}, "/gone":{"get":{"operationId":"gone"}}`)
+	now := with(`"/items/{item_id}":{"get":{"operationId":"get_item"}}, "/files/{name}.json":{"get":{"operationId":"get_file"}},
+		"/orders":{"get":{"operationId":"list_orders"},"post":{"operationId":"new_order"}}, "/orders/{order_id}":{"get":{"operationId":"get_order"}},
+		"/orders/{order_id}/lines/{line}":{"put":{"operationId":"put_line"}}`)
+	file := writeTemp(t, old)
+	set := learnSet(t, []API{{Name: "shop", Host: "shop.example.com", File: file, Refresh: 10 * time.Second}})
+	at := time.Now()
+	set.now = func() time.Time { return at }
+	set.For("shop.example.com", "/items")
+	waitLoaded(t, set)
+	seen := func(method, p, route string) {
+		b := set.For("shop.example.com", p)
+		res := b.Spec.Check(&Request{Method: method, Path: b.Path})
+		set.Learn(b, &Seen{Method: method, Path: b.Path, Route: route, Result: &res, Status: 200, Time: at})
+	}
+	all := func() {
+		seen("GET", "/items/42", "/items/:id")
+		seen("GET", "/orders", "/orders")
+		seen("GET", "/orders/7", "/orders/:id")
+		seen("HEAD", "/orders/8", "/orders/:id")
+		seen("DELETE", "/orders/7", "/orders/:id")
+		seen("PUT", "/orders/7/lines/2", "/orders/:id/lines/:id2")
+		seen("GET", "/files/7", "/files/:id")
+		seen("GET", "/gone", "/gone")
+	}
+	list := func() []string {
+		eps, _ := set.Endpoints("shop")
+		var got []string
+		for _, e := range eps {
+			got = append(got, fmt.Sprintf("%s %s %s %v %d", e.Method, e.Path, e.Operation, e.InDocument, e.Calls))
+		}
+		return got
+	}
+	all()
+	if st := set.Status()[0]; st.Learned != 8 || st.Undocumented != 6 {
+		t.Fatalf("before: %d learned, %d not in the document: %q", st.Learned, st.Undocumented, list())
+	}
+	if err := os.WriteFile(file, []byte(now), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(time.Minute)
+	for range 200 { // the next request has the document read again
+		set.For("shop.example.com", "/items")
+		if set.Status()[0].Operations == 6 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	want := func(calls int64) []string {
+		return []string{
+			fmt.Sprintf("GET /files/{id}  false %d", calls), // {name}.json is another
+			fmt.Sprintf("GET /gone  false %d", calls),
+			fmt.Sprintf("GET /items/{item_id} get_item true %d", calls),
+			fmt.Sprintf("GET /orders list_orders true %d", calls),
+			fmt.Sprintf("DELETE /orders/{id}  false %d", calls),
+			fmt.Sprintf("GET /orders/{order_id} get_order true %d", 2*calls), // with HEAD's
+			fmt.Sprintf("PUT /orders/{order_id}/lines/{line} put_line true %d", calls),
+		}
+	}
+	if got := list(); !slices.Equal(got, want(1)) {
+		t.Errorf("the document has them now:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want(1), "\n"))
+	}
+	all()
+	if got := list(); !slices.Equal(got, want(2)) {
+		t.Errorf("after more requests:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want(2), "\n"))
+	}
+	if st := set.Status()[0]; st.Learned != 7 || st.Undocumented != 3 {
+		t.Errorf("status %+v", st)
+	}
+	raw, _ := set.Draft("shop", at)
+	if n := strings.Count(string(raw), "x-tempeh-undocumented"); n != 3 {
+		t.Errorf("the draft marks %d as not in the document, want 3", n)
 	}
 }
 

@@ -809,9 +809,9 @@ func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
 			// A ban tempeh made for the client's reputation: lifted, the client
 			// starts over, or its next request would ban it again, for longer.
 			if p, err := netip.ParsePrefix(lifted.Value); err == nil {
-				a.startOver(p.Addr())
+				_, _ = a.startOver(p.Addr())
 			} else if addr, err := netip.ParseAddr(lifted.Value); err == nil {
-				a.startOver(addr)
+				_, _ = a.startOver(addr)
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -820,17 +820,50 @@ func (a *API) removeBan(w http.ResponseWriter, r *http.Request) {
 
 // startOver lets a client start over: the bans tempeh made for its
 // reputation are lifted, its count of them and its reputation cleared.
-// Bans an operator made stay: they have their own way out.
-func (a *API) startOver(addr netip.Addr) {
-	p := state.OffenderKey(addr)
-	for _, b := range a.Edge.Bans.List() {
-		if strings.HasPrefix(b.Reason, state.OffenderReason) && (b.Value == p.String() || b.Value == p.Addr().String()) {
-			_, _ = a.Edge.Bans.Remove(b.ID)
+// Bans an operator made stay: they have their own way out. It returns the
+// ids of the bans it lifted, and why one could not be.
+func (a *API) startOver(addr netip.Addr) (lifted []string, err error) {
+	for _, id := range a.offenderBans(addr) {
+		switch ok, e := a.Edge.Bans.Remove(id); {
+		case e != nil:
+			err = e
+		case ok:
+			lifted = append(lifted, id)
 		}
 	}
-	_, _ = a.Edge.Offenders.Forget(p)
+	if _, e := a.Edge.Offenders.Forget(state.OffenderKey(addr)); err == nil {
+		err = e
+	}
 	a.Edge.Tracker.Forgive(addr)
+	return lifted, err
 }
+
+// startsOver lets a client start over and answers the request that asked for it.
+func (a *API) startsOver(w http.ResponseWriter, r *http.Request, addr netip.Addr) {
+	lifted, err := a.startOver(addr)
+	if len(lifted) > 0 {
+		note(r, "ban_id", strings.Join(lifted, ","))
+	}
+	if err != nil {
+		failed(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// offenderBans are the ids of the bans tempeh made for a client's reputation.
+func (a *API) offenderBans(addr netip.Addr) []string {
+	p := state.OffenderKey(addr)
+	var ids []string
+	for _, b := range a.Edge.Bans.List() {
+		if strings.HasPrefix(b.Reason, state.OffenderReason) && (b.Value == p.String() || b.Value == p.Addr().String()) {
+			ids = append(ids, b.ID)
+		}
+	}
+	return ids
+}
+
+func (a *API) offenderBanned(addr netip.Addr) bool { return len(a.offenderBans(addr)) > 0 }
 
 // listEvents supports the filters of eventFilter and ?limit=, and pages with
 // ?before=<request id>. X-Total-Count and X-Offset report the matching

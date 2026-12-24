@@ -111,8 +111,10 @@ That is ahead of connection tracking and Docker's port mapping, so it also
 works for published container ports. Updates are atomic `nft -f`
 transactions.
 
-**Unblocking:** `tempeh ctl unblock <ip>` removes an escalated client and
-resets its reputation. Bans are removed with `tempeh ctl unban <id>`.
+**Unblocking:** `tempeh ctl unblock <ip>` lets a client start over: it
+leaves the list, its reputation is reset, and the ban tempeh made for it as
+a repeat offender is lifted. A ban a person made stays. The command names
+those that still cover the address, and `tempeh ctl unban <id>` lifts them.
 
 ---
 

@@ -242,39 +242,62 @@ func (l *learner) merge(o *learner) {
 				l.dropped += oe.calls
 				continue
 			}
-			e = &learned{method: oe.method, template: oe.template, operation: oe.operation, first: oe.first,
+			e = &learned{method: oe.method, template: oe.template, first: oe.first,
 				query: map[string]*shape{}, types: map[string]int64{}}
 			l.eps[key] = e
 		}
-		e.inDoc = e.inDoc || oe.inDoc
-		if e.operation == "" {
-			e.operation = oe.operation
+		e.add(oe)
+	}
+}
+
+// add merges what oe holds of the same endpoint into e.
+func (e *learned) add(oe *learned) {
+	e.calls += oe.calls
+	e.withBody += oe.withBody
+	e.bodies += oe.bodies
+	for i := range e.status {
+		e.status[i] += oe.status[i]
+	}
+	if oe.first.Before(e.first) {
+		e.first = oe.first
+	}
+	if e.last.IsZero() || oe.last.After(e.last) { // the document as the last request found it
+		e.last, e.inDoc, e.operation = oe.last, oe.inDoc, oe.operation
+	}
+	e.params = mergeShapes(e.params, oe.params, maxParams)
+	e.query = mergeShapes(e.query, oe.query, maxParams)
+	for t, n := range oe.types {
+		if _, ok := e.types[t]; ok || len(e.types) < maxTypes {
+			e.types[t] += n
 		}
-		e.calls += oe.calls
-		e.withBody += oe.withBody
-		e.bodies += oe.bodies
-		for i := range e.status {
-			e.status[i] += oe.status[i]
+	}
+	if oe.body != nil {
+		if e.body == nil {
+			e.body = &shape{}
 		}
-		if oe.first.Before(e.first) {
-			e.first = oe.first
+		e.body.merge(oe.body, 0)
+	}
+}
+
+// settle goes by the document as it is now: an endpoint learned before the
+// document had it (or under another name of its parameters) is the
+// document's, and counts for it; one the document no longer has is not. l
+// is a view, not a learner requests write to.
+func (l *learner) settle(sp *Spec) {
+	was := l.eps
+	l.eps = make(map[string]*learned, len(was))
+	for _, key := range slices.Sorted(maps.Keys(was)) {
+		e := was[key]
+		e.method, e.template, e.operation, e.inDoc = sp.locate(e.method, e.template)
+		if e.inDoc {
+			e.params = nil // the document says what they are
 		}
-		if oe.last.After(e.last) {
-			e.last = oe.last
+		key = e.method + " " + e.template
+		if d := l.eps[key]; d != nil {
+			d.add(e)
+			continue
 		}
-		e.params = mergeShapes(e.params, oe.params, maxParams)
-		e.query = mergeShapes(e.query, oe.query, maxParams)
-		for t, n := range oe.types {
-			if _, ok := e.types[t]; ok || len(e.types) < maxTypes {
-				e.types[t] += n
-			}
-		}
-		if oe.body != nil {
-			if e.body == nil {
-				e.body = &shape{}
-			}
-			e.body.merge(oe.body, 0)
-		}
+		l.eps[key] = e
 	}
 }
 
@@ -376,8 +399,8 @@ func (s *Set) Sync(now time.Time) error {
 	return nil
 }
 
-// view is what every worker learned of an API: this worker's learner with
-// the others' snapshots added, or this worker's alone.
+// view is what every worker learned of an API: a copy of this worker's
+// learner with the others' snapshots added, as the document is now.
 func (s *Set) view(name string) (*learner, *entry, bool) {
 	s.mu.Lock()
 	var e *entry
@@ -388,16 +411,22 @@ func (s *Set) view(name string) (*learner, *entry, bool) {
 		}
 	}
 	others := s.others[name]
+	var sp *Spec
+	if e != nil {
+		if sp = e.spec; e.api.Spec == "none" {
+			sp = &Spec{}
+		}
+	}
 	s.mu.Unlock()
 	if e == nil {
 		return nil, nil, false
 	}
-	if len(others) == 0 {
-		return own, e, true
-	}
 	v := restore(own.snap(""))
 	for _, o := range others {
 		v.merge(o)
+	}
+	if sp != nil { // not loaded yet: as it was when they were learned
+		v.settle(sp)
 	}
 	return v, e, true
 }

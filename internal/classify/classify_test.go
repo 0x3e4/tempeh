@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -229,6 +230,92 @@ func TestUAH2Mismatch(t *testing.T) {
 		Apply(r, nil)
 		if r.Client.UAH2Mismatch != c.want {
 			t.Errorf("%.40s with %q: mismatch %v", c.ua, c.order, r.Client.UAH2Mismatch)
+		}
+	}
+}
+
+// Browsers as they come over HTTP/3 and with a WebSocket, read by tempeh:
+// neither hello is the one of their page loads. Over QUIC none offers
+// HTTP/2 and Chrome sends no GREASE; for a WebSocket they offer HTTP/1.1
+// only, and Chrome leaves out Sec-Fetch and its client hints.
+func TestBrowserTransports(t *testing.T) {
+	const (
+		chrome  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+		firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:144.0) Gecko/20100101 Firefox/144.0"
+		safari  = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+		crios   = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/141.0.0.0 Mobile/15E148 Safari/604.1"
+
+		chromeH3  = "q13d0313h3_1301,1302,1303_000a,000d,001b,0029,002b,002d,0033,0039,44cd,ca34,fe0d_0403,0804,0401,0503,0805,0501,0806,0601,0201"
+		firefoxH3 = "q13d0315h3_1301,1302,1303_0005,000a,000d,0017,001b,001c,0022,002b,002d,0033,0039,fe0d,ff01_0403,0503,0603,0203,0804,0805,0806,0401,0501,0601,0201"
+		chromeWS  = "t13d1517h1_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,001b,0023,0029,002b,002d,0033,ca34,fe0d,ff01_0904,0905,0906,0403,0804,0401,0503,0805,0501,0806,0601"
+		firefoxWS = "t13d1516h1_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,001c,0022,0029,002b,002d,0033,fe0d,ff01_0403,0503,0603,0804,0805,0806,0401,0501,0601,0203,0201"
+		// Go's crypto/tls: quic-go's hello, and one over TCP.
+		goH3 = "q13d0309h3_1301,1302,1303_0005,000a,000d,0012,002b,0033,0039,ff01_0804,0403,0807,0805,0806,0401,0501,0601,0503,0603"
+		goWS = "t13d1311h1_1301,1302,1303,c009,c00a,c013,c014,c02b,c02c,c02f,c030,cca8,cca9_0005,000a,000b,000d,0012,0017,002b,0033,ff01_0804,0403,0807,0805,0806,0401,0501,0601,0503,0603"
+	)
+	socket := map[string]string{"upgrade": "websocket", "connection": "Upgrade", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+		"sec-websocket-version": "13", "origin": "https://shop.example.com", "accept-encoding": "gzip, deflate, br, zstd"}
+	without := func(k, v string) map[string]string {
+		m := maps.Clone(socket)
+		m[k] = v
+		return m
+	}
+	for _, c := range []struct {
+		name, ua, raw, alpn string
+		grease              bool
+		hdr                 map[string]string
+		mismatch            bool
+		gaps                int
+	}{
+		{"chrome over HTTP/3", chrome, chromeH3, "h3", false, nil, false, 3},
+		{"firefox over HTTP/3", firefox, firefoxH3, "h3", false, nil, false, 2},
+		{"safari over HTTP/3: its hello is not known", safari, goH3, "h3", false, nil, false, 2},
+		{"chrome on ios over HTTP/3 is WebKit", crios, goH3, "h3", false, nil, false, 2},
+		{"go as chrome over HTTP/3", chrome, goH3, "h3", false, nil, true, 3},
+		{"go as firefox over HTTP/3", firefox, goH3, "h3", false, nil, true, 2},
+		{"another protocol over QUIC", chrome, strings.Replace(chromeH3, "h3_", "dq_", 1), "doq", false, nil, true, 3},
+		{"HTTP/3 offered over TCP", chrome, strings.Replace(chromeWS, "h1_", "h3_", 1), "h3", true, nil, true, 3},
+		{"chrome's websocket", chrome, chromeWS, "http/1.1", true, socket, false, 0},
+		{"firefox's websocket", firefox, firefoxWS, "http/1.1", false, socket, false, 0},
+		{"chrome's page load without HTTP/2", chrome, chromeWS, "http/1.1", true, nil, true, 3},
+		{"go as chrome with a websocket", chrome, goWS, "http/1.1", false, socket, true, 0},
+		{"go as firefox with a websocket", firefox, goWS, "http/1.1", false, socket, true, 0},
+		{"an upgrade to something else", chrome, chromeWS, "http/1.1", true, map[string]string{"upgrade": "h2c", "connection": "Upgrade"}, true, 3},
+		{"a websocket without its key", chrome, chromeWS, "http/1.1", true, without("sec-websocket-key", ""), true, 2},
+		{"a websocket with some key", chrome, chromeWS, "http/1.1", true, without("sec-websocket-key", "x"), true, 2},
+		{"a websocket without connection", chrome, chromeWS, "http/1.1", true, without("connection", "keep-alive"), true, 2},
+		{"a websocket of no version", chrome, chromeWS, "http/1.1", true, without("sec-websocket-version", ""), true, 2},
+		{"a websocket from nowhere", chrome, chromeWS, "http/1.1", true, without("origin", ""), true, 2},
+		{"a websocket without br", chrome, chromeWS, "http/1.1", true, without("accept-encoding", "gzip"), false, 1},
+	} {
+		r := &engine.Request{Method: "GET", Scheme: "https", Proto: "HTTP/1.1", Headers: map[string]string{"user-agent": c.ua},
+			TLS: engine.TLSInfo{Source: "edge", Present: true, JA4: c.raw[:10] + "_aaaaaaaaaaaa_bbbbbbbbbbbb", JA4R: c.raw, ALPN: c.alpn, GREASE: c.grease}}
+		for k, v := range c.hdr {
+			r.Headers[k] = v
+		}
+		Apply(r, nil)
+		if r.Client.UATLSMismatch != c.mismatch || len(r.Client.BrowserGaps) != c.gaps {
+			t.Errorf("%s: mismatch %v (want %v), gaps %v (want %d)", c.name, r.Client.UATLSMismatch, c.mismatch, r.Client.BrowserGaps, c.gaps)
+		}
+	}
+	// A CDN's JA4 of a visitor over HTTP/3, or with a WebSocket.
+	for ja4, c := range map[string]struct {
+		alpn string
+		hdr  map[string]string
+		want bool
+	}{
+		"q13d0313h3_55b375c5d22e_b0954bf1abdf": {"h3", nil, false},
+		"t13d1517h1_8daaf6152771_c4a234726a38": {"http/1.1", socket, false},
+		"t13d1517h1_8daaf6152771_000000000000": {"http/1.1", nil, true},
+	} {
+		r := &engine.Request{Method: "GET", Scheme: "https", Proto: "HTTP/1.1", Headers: map[string]string{"user-agent": chrome},
+			TLS: engine.TLSInfo{Source: "header", Present: true, JA4: ja4, ALPN: c.alpn}}
+		for k, v := range c.hdr {
+			r.Headers[k] = v
+		}
+		Apply(r, nil)
+		if r.Client.UATLSMismatch != c.want {
+			t.Errorf("a proxy's %s: mismatch %v, want %v", ja4, r.Client.UATLSMismatch, c.want)
 		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/0x3e4/tempeh/internal/body"
 	"github.com/0x3e4/tempeh/internal/cache"
+	"github.com/0x3e4/tempeh/internal/classify"
 	"github.com/0x3e4/tempeh/internal/config"
 	"github.com/0x3e4/tempeh/internal/cost"
 	"github.com/0x3e4/tempeh/internal/engine"
@@ -462,12 +463,19 @@ func (s *Server) checkResponse(resp *http.Response) error {
 			}
 		}
 	}
+	// A browser that asks for a WebSocket has no use for any answer but the
+	// 101, and shows none. The browser checks excuse such a request, so what
+	// else would go out went to a script that poses as one.
+	if rc != nil && resp.StatusCode/100 == 2 && rc.req.Client.ClaimsBrowser && classify.WebSocket(rc.req) {
+		rc.notSwitched = true
+		return errWithheld
+	}
 	// A request an agent asked Markdown for is no page a browser shows,
 	// though tempeh asked the upstream for HTML: no visitor cookie, and an
 	// error goes as the upstream wrote it.
 	page := wantsPage(resp.Request) && (rc == nil || rc.markdown == nil)
 	if rc != nil && lim.visitor > 0 && !rc.req.Client.Returning && page && !sharedCacheable(resp.Header) {
-		setVisitor(resp.Header, lim.visitorName, s.visitorToken(rc.req, time.Now()), rc.req.Scheme == "https", lim.visitor)
+		setVisitor(resp.Header, lim.visitorName, s.visitorToken(rc.req, time.Now(), rc.visits), rc.req.Scheme == "https", lim.visitor)
 	}
 	if rc != nil && resp.StatusCode >= 400 && page {
 		if th := lim.pages.For(rc.req.Host); th.Replaces(resp.StatusCode) {

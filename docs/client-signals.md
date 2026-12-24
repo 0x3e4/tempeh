@@ -63,6 +63,14 @@ Python) and rustls do not. That catches a browser User-Agent over a
 script's TLS, as agent frameworks send through a gateway that makes every
 connection anew in Go. Firefox on iOS is WebKit, and judged as Safari.
 
+Two connections of a browser look different, and are judged by what they
+are. A WebSocket offers HTTP/1.1 only. Only the whole handshake counts as
+one, and if the upstream answers it with content instead of switching,
+tempeh withholds that (a 502, `websocket-not-switched`): a browser would
+not show it, a script that poses as one would. Over HTTP/3 no browser sends GREASE:
+there a Chromium User-Agent needs certificate compression (`001b`), which
+Go's QUIC does not offer, and of Safari nothing is said.
+
 The same JA4 is the same TLS software and settings, never the same person:
 every Chrome of one version on one system says the same hello. So a JA4
 tells a script from a browser, and a client from the one it claims to be,
@@ -132,6 +140,7 @@ the block threshold.
 - **Only over HTTPS**, where browsers send them. Behind a reverse proxy
   that terminates TLS, tempeh knows the scheme from `X-Forwarded-Proto`
   of a trusted proxy (`proxy_set_header X-Forwarded-Proto $scheme;`).
+- **For WebSockets** only `br` counts: browsers open them without the others.
 
 ## The HTTP/2 stack
 

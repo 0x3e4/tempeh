@@ -237,9 +237,6 @@ func TestSessionDeviceResumed(t *testing.T) {
 	if got := tr.Session("sid="+sid, "c1", "s1", Device{UA: chrome.UA, JA4: "t13d1516h2_aaaaaaaaaaaa_d8a2da3f94cd"}, now); !got.DeviceChanged {
 		t.Errorf("other ciphers: %+v", got)
 	}
-	if k, _ := deviceJA4("odd"); k != "odd" {
-		t.Errorf("a JA4 of another form: %q", k)
-	}
 }
 
 // A cookie every client of a load balancer gets, set on a login's answer,

@@ -202,6 +202,38 @@ func TestThrough(t *testing.T) {
 	}
 }
 
+// The waiting room, and everyone being challenged for a while, stop every
+// visitor: that is no attack by any of them. What the rules hold against one
+// still is, also of a rule in shadow, and nothing of it got past.
+func TestForEveryone(t *testing.T) {
+	waits := engine.Match{Rule: "waiting-room", Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionChallenge}
+	underAttack := engine.Match{Rule: "under-attack", Source: "state", Mode: engine.ModeEnforce, Action: engine.ActionChallenge, Phase: "request"}
+	shadow := engine.Match{Rule: "x", Source: "policy", Mode: engine.ModeShadow, Action: engine.ActionBlock, Tags: []string{"exploit"}}
+	stop := func(status int, shadowAction engine.Action, ms ...engine.Match) *events.Event {
+		e := ev(t0, "198.51.100.1", "/", engine.ActionChallenge, ms...)
+		e.Decision.ShadowAction, e.Request.Status = shadowAction, status
+		return e
+	}
+	for name, c := range map[string]struct {
+		ev   *events.Event
+		kind string // "": no attack
+	}{
+		"waits, on the page":                             {stop(200, engine.ActionAllow, waits), ""},
+		"waits, told to come back":                       {stop(503, engine.ActionAllow, waits), ""},
+		"waits, with a low score":                        {stop(200, engine.ActionAllow, rule("browser-headers-missing", engine.ActionScore), waits), ""},
+		"challenged with everyone":                       {stop(403, engine.ActionAllow, underAttack), ""},
+		"waits, a rule in shadow stops it":               {stop(200, engine.ActionBlock, shadow, waits), Exploit},
+		"with everyone, and in shadow":                   {stop(403, engine.ActionBlock, shadow, underAttack), Exploit},
+		"challenged by a rule":                           {stop(403, engine.ActionChallenge, rule("y", engine.ActionChallenge)), Automation},
+		"a rule of the operator's own, of the same name": {stop(403, engine.ActionChallenge, rule("waiting-room", engine.ActionChallenge)), Automation},
+	} {
+		kind, through, ok := classify(c.ev)
+		if ok != (c.kind != "") || kind != c.kind || through != "" {
+			t.Errorf("%s: %q through %q attack %v, want %q", name, kind, through, ok, c.kind)
+		}
+	}
+}
+
 // What is new: a path no attack used and visitors do not use, a TLS
 // fingerprint the host never saw, a rule's first hit; nothing before the
 // tracker watched a day.

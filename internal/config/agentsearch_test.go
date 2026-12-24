@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,6 +16,22 @@ func TestAgentSearchConfig(t *testing.T) {
 	}
 	if c.AgentSearchEvery() != 250*time.Millisecond {
 		t.Fatal(c.AgentSearchEvery())
+	}
+	for in, warned := range map[string]bool{
+		"agent_search: {hosts: [docs.example.com]}":                                      true,
+		"agent_search: {hosts: [docs.example.com], dir: /data/search}":                   false,
+		"agent_search: {hosts: [docs.example.com]}\nstate: {bans_file: /data/bans.json}": false,
+		"agent_search: {hosts: [docs.example.com]}\nfeatures: {agent_search: false}":     false,
+		"agent_search: {rate: 4}":                                                        false,
+	} {
+		c, err := loadYAML(t, in+"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, d := c.BuildRules(nil, nil)
+		if got := strings.Contains(strings.Join(d.PolicyWarnings, "\n"), "agent_search.hosts"); got != warned {
+			t.Errorf("%q: warned %v, want %v: %q", in, got, warned, d.PolicyWarnings)
+		}
 	}
 	for _, bad := range []string{
 		"agent_search: {hosts: [\"*.example.com\"]}",

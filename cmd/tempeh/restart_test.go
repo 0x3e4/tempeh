@@ -136,3 +136,16 @@ func setSomething(t *testing.T, path string, v reflect.Value) {
 		t.Fatalf("%s: no value for a %s", path, v.Kind())
 	}
 }
+
+// Regression: what the login tracker keeps for an endpoint with a limit on
+// logins at once looked like a setting that changed, on every reload.
+func TestRestartOnlyRunningTracker(t *testing.T) {
+	running, fresh := &config.Config{}, &config.Config{}
+	for _, c := range []*config.Config{running, fresh} {
+		c.Login.Endpoints = []login.Endpoint{{Path: "/login", Concurrency: 4}}
+	}
+	login.New(running.Login.Endpoints, time.Minute, nil)
+	if got := restartOnly(running, fresh); len(got) != 0 {
+		t.Fatalf("nothing changed: %v", got)
+	}
+}

@@ -132,14 +132,27 @@ The cookie can't be passed around. Challenges and clearances are signed
 
 - the client's network: /24 for IPv4, /64 for IPv6, the circuit for a
   visitor of an [onion service](onion-services-tor.md#onion-services-tor);
-- its JA4;
+- its TLS software: what of its hello stays as it is when a browser resumes
+  a session or opens a WebSocket (the TLS version, the cipher suites, the
+  signature algorithms, GREASE and the record size limit);
 - its User-Agent;
 - the host.
 
 Copied into a script with another TLS stack or onto another machine, the
-cookie is worthless, and one solved challenge doesn't clear a botnet. It is
+cookie is worthless, and one solved challenge doesn't clear a botnet. Where
+a proxy hands on only the JA4 ([`ja4_header`](behind-a-cdn.md)), tempeh knows
+the version and the cipher suites alone; over HTTP/3 many clients share those. It is
 `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS (also behind a trusted
 proxy that sends `X-Forwarded-Proto: https`). The upstream never sees it.
+
+**HTTP/3** is another handshake with other cipher suites, and nothing in it
+says that it is the same browser. So a browser that takes up HTTP/3 after a
+challenge solves one more, and the cookie then holds both: going back and
+forth between HTTP/2 and HTTP/3 asks for nothing again. An answer sent over
+the other transport than its challenge gets a new challenge and counts as
+no failure. A WebSocket always comes over TCP: from a browser that has used
+nothing but HTTP/3 so far it has no clearance yet, and a challenge rule
+refuses it. Keep the paths of WebSockets out of such rules.
 
 **Its name** is `tempeh_clearance`, or what `challenge.cookie` says, for
 example a name that doesn't tell a visitor what guards the site. It must be
@@ -284,8 +297,8 @@ hour; an issuer is offered once its keys are in. The signature is
 RSASSA-PSS with SHA-384, checked against the RFC's test vector.
 
 A token is bound like a challenge. It answers a challenge whose redemption
-context tempeh derives from the client's network (/24, /64), JA4,
-User-Agent and host, and from the time (`max_age`), and names the host as
+context tempeh derives from what a [clearance](#the-clearance-cookie) is
+bound to, and from the time (`max_age`), and names the host as
 its origin. A token fetched by one client is worth nothing to another, and
 nothing after two `max_age` windows. A token counts once on a worker.
 tempeh stores no state for any of it.

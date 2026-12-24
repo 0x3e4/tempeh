@@ -354,3 +354,20 @@ func TestBanCountry(t *testing.T) {
 		t.Errorf("countries after a reload: %v", got)
 	}
 }
+
+// An address with a typo is no fingerprint nobody has: it is refused. A
+// proxy's fingerprints of another form are taken.
+func TestJA4BanIsAFingerprint(t *testing.T) {
+	b, err := NewBans("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for value, ok := range map[string]bool{
+		"999.1.1.1": false, "192.0.2.0/33": false, "2001:db8::g": false, "shop.example.com": false, "a b": false, "": false,
+		"t13d1516h2_8daaf6152771_02713d6af862": true, "cd08e31494f9531f560d64c695473da9": true,
+	} {
+		if _, err := b.Add("ja4", value, "", 0); (err == nil) != ok {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+}

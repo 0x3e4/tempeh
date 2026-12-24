@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -77,6 +78,44 @@ func ja4Of(h *ClientHello) ja4Input {
 	}
 	return ja4Input{a: a, ciphers: strings.Join(ciphers, ","), cInput: cInput, noCiphers: len(ciphers) == 0, noExts: len(extsNoSNI) == 0}
 }
+
+// Stable is what of a JA4 stays the same for one browser over one transport:
+// the protocol, the TLS version and the cipher suites it offers. The
+// extensions do not: a resumed session adds pre_shared_key, and a WebSocket
+// offers another ALPN and leaves out more. A JA4 of another form (from a
+// proxy's header) stays as it is.
+func Stable(ja4 string) string {
+	a, rest, ok := strings.Cut(ja4, "_")
+	b, _, _ := strings.Cut(rest, "_")
+	if !ok || len(a) != 10 || b == "" {
+		return ja4
+	}
+	return a[:3] + a[4:6] + "_" + b
+}
+
+// Software is what one browser's hellos over one transport have in common,
+// and a script's do not have only because it offers the same cipher suites:
+// over QUIC there are but three to offer. It is Stable and, where tempeh
+// read the hello itself (raw is its JA4R, grease whether it sent GREASE),
+// the signature algorithms and the record size limit (001c). A resumed
+// session and a WebSocket change none of them. Other extensions they do:
+// Firefox leaves out certificate compression (001b) as it resumes.
+func Software(ja4, raw string, grease bool) string {
+	parts := strings.Split(raw, "_")
+	if len(parts) < 3 {
+		return Stable(ja4)
+	}
+	sigs := ""
+	if len(parts) > 3 {
+		sigs = parts[3]
+	}
+	return fmt.Sprintf("%s_%s_%t_%t", Stable(ja4), sigs, grease, slices.Contains(strings.Split(parts[2], ","), "001c"))
+}
+
+// OverQUIC says whether a JA4 is of a hello over QUIC (HTTP/3). A browser
+// offers other cipher suites there than over TCP, and takes HTTP/3 up in the
+// middle of a visit, so what is compared is compared per transport.
+func OverQUIC(ja4 string) bool { return strings.HasPrefix(ja4, "q") }
 
 // hexList renders values as 4-char lowercase hex, skipping GREASE values and
 // anything matched by skip.

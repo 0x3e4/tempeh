@@ -93,8 +93,9 @@ func (s *Stream) add(data []byte) []any {
 	return []any{"XADD", s.key, "MAXLEN", "~", s.max, "*", "n", s.c.node, "i", s.c.instance, "e", data}
 }
 
-// From is where Range starts: the entries from t on.
-func From(t time.Time) string { return strconv.FormatInt(t.UnixMilli(), 10) }
+// From is where Range starts: the entries from t on. Before 1970, as with
+// the zero time, that is all of them: Redis takes no negative id.
+func From(t time.Time) string { return strconv.FormatInt(max(t.UnixMilli(), 0), 10) }
 
 // After is where Range starts: the entries after id.
 func After(id string) string { return "(" + id }
