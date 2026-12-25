@@ -210,6 +210,17 @@ rules:
     action: block
     mode: shadow # decide whether you want to be in training sets, then enforce (or action: labyrinth)
 
+  - id: googlebot-fake
+    tags: [scraping]
+    title: Googlebot from an address that is not Google's
+    # Google publishes Googlebot's addresses, and this one is not among them.
+    # bot_refuted is true only if tempeh could check. Without Google's list
+    # and DNS, or behind a proxy that hides the client, nobody is refused, so
+    # the real Googlebot is not either. For all search engines:
+    # client.category == "search_engine" && client.bot_refuted
+    when: client.bot == "Googlebot" && client.bot_refuted
+    action: block
+
   - id: ai-bot-unverified
     tags: [scraping]
     title: AI bot that its operator does not vouch for

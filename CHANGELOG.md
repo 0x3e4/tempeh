@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Of tempeh's own bans in one IPv6 /48 at most eight are for the list; the others are held back as `crowded`.
 - `POST /v1/edge-push/sync` no longer answers 503 while another worker reads the list. Within a minute of the last look, or while Cloudflare has put tempeh off, it answers with that look.
 - An entry tempeh did not make is in `look.example`, not in `look.error`.
+- A Googlebot whose address is not Google's is [refused](docs/ai-bots-and-agents.md#a-false-googlebot) by the new policy `googlebot-fake`; it passed so far. Where tempeh cannot tell, it still passes. Before the update make sure that every proxy in front of tempeh is in `trusted_proxies`. For rules of your own there is `client.bot_refuted`.
 - A browser that asks for a WebSocket and gets a page from the upstream gets a 502: it would not show the page, only a script posing as a browser would.
 - After the update every visitor who solved a challenge solves one more, and the visitor cookies start anew, as both are bound to a client in another way. Update the workers of a cluster soon after each other: until then the old and the new ones do not take each other's cookies.
 - With [`login.unusual`](docs/logins.md) each account's devices are learned again after the update.

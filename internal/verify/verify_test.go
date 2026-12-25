@@ -59,7 +59,7 @@ func TestVerify(t *testing.T) {
 	for addr, want := range cases {
 		v := New(100)
 		v.resolver = dns
-		if got := v.Verify("Googlebot", addr); got != want {
+		if got := v.Verify("Googlebot", addr) == Confirmed; got != want {
 			t.Errorf("%s: verified = %v, want %v", addr, got, want)
 		}
 	}
@@ -129,7 +129,7 @@ func TestVerifyNotStarved(t *testing.T) {
 		v.mu.Lock()
 		delete(v.cache, "Googlebot|66.249.66.1") // force a real lookup each time
 		v.mu.Unlock()
-		if v.Verify("Googlebot", "66.249.66.1") {
+		if v.Verify("Googlebot", "66.249.66.1") == Confirmed {
 			verified++
 		}
 	}

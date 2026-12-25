@@ -387,11 +387,13 @@ type ClientInfo struct {
 	Operator  string `json:"operator,omitempty"`
 	AIPurpose string `json:"ai_purpose,omitempty"`
 	// VerifiedBy is how the claim was confirmed: dns, ip_ranges or
-	// signature. Verifiable says the claim could have been checked (the
-	// operator publishes how, and tempeh has what it needs), so an
-	// unverified claim is a false one.
+	// signature. Verifiable says the operator publishes how to check the
+	// claim, so an unverified one is most likely false. BotRefuted says it
+	// is: the check was made, on the client's own address, and failed. A
+	// lookup without an answer refutes nothing.
 	VerifiedBy string `json:"verified_by,omitempty"`
 	Verifiable bool   `json:"verifiable,omitempty"`
+	BotRefuted bool   `json:"bot_refuted,omitempty"`
 	// SignatureAgent is the origin of a valid Web Bot Auth signature.
 	SignatureAgent string `json:"signature_agent,omitempty"`
 	// OperatorRate1m counts the requests of this verified operator to this
@@ -920,6 +922,7 @@ func (r *Request) activation() map[string]any {
 			"bot_verified":         r.Client.BotVerified,
 			"verified_by":          r.Client.VerifiedBy,
 			"verifiable":           r.Client.Verifiable,
+			"bot_refuted":          r.Client.BotRefuted,
 			"operator":             r.Client.Operator,
 			"ai_purpose":           r.Client.AIPurpose,
 			"signature_agent":      r.Client.SignatureAgent,

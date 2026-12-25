@@ -287,7 +287,8 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			log.Warn("a named proxy of trusted_proxies has no proxy_proof: every customer of it can name any client to tempeh; see proxy_proof", "proxy", name)
 		}
 	}
-	s.CDN = cdnlist.New(cfg.ProxyLists.Cache, cfg.RefreshedProxies(), config.BuiltInRanges())
+	cdns := config.BuiltInRanges()
+	s.CDN = cdnlist.New(cfg.ProxyLists.Cache, cfg.RefreshedProxies(), cdns)
 	if cfg.VerifyCrawlers {
 		s.Identity = &verify.Identity{
 			DNS:        verify.New(50_000),
@@ -295,6 +296,17 @@ func New(cfg *config.Config, eng *engine.Engine, tr *state.Tracker, bans *state.
 			Signatures: verify.NewSignatures(cfg.Agents(), cfg.Bots.WebBotAuth.MaxAge, log),
 		}
 		s.Identity.Signatures.Serves = s.servesName
+		s.Identity.Relay = func(a netip.Addr) bool { // a proxy of trusted_proxies, or a CDN missing in it
+			if s.trustedAddr(a) {
+				return true
+			}
+			for _, ranges := range cdns {
+				if slices.ContainsFunc(ranges, func(p netip.Prefix) bool { return p.Contains(a) }) {
+					return true
+				}
+			}
+			return false
+		}
 		s.verifier = s.Identity
 	}
 	s.Hosts, _ = state.NewHosts("") // in memory, until run gives it a file
@@ -922,7 +934,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// held against it again, its ordinary requests would keep it up.
 		// Nor for the agent canary's URL a page made a browser load (any
 		// page can hold it) or another client had handed on (canaryHeld).
-		if !d.OnlyReputation(rs.For(req.Host)) {
+		// Nor for a Googlebot refused for its address alone: a proxy missing
+		// from trusted_proxies would be banned for passing on the real one.
+		if th := rs.For(req.Host); !d.OnlyReputation(th) && !d.OnlyRule(engine.RuleFakeGooglebot, th) {
 			penalty = s.cfg.State.BlockPenalty
 		}
 	}

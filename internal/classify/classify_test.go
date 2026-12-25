@@ -58,11 +58,11 @@ func TestMismatch(t *testing.T) {
 
 type fakeVerifier map[string]bool
 
-func (f fakeVerifier) Bot(bot, ip string) (string, bool) {
-	if f[bot+"|"+ip] {
-		return "dns", true
+func (f fakeVerifier) Bot(bot string, r *engine.Request) (string, bool, bool) {
+	if f[bot+"|"+r.ClientIP] {
+		return "dns", true, false
 	}
-	return "", true
+	return "", true, true
 }
 
 // Signature accepts any request whose Signature-Agent is the ChatGPT one.
@@ -110,13 +110,13 @@ func TestCrawlerClaims(t *testing.T) {
 
 	r := &engine.Request{ClientIP: "203.0.113.5", Headers: map[string]string{"user-agent": spoof}, TLS: goTLS}
 	Apply(r, v)
-	if r.Client.BotVerified || !r.Client.ClaimsBrowser || !r.Client.UATLSMismatch {
+	if r.Client.BotVerified || !r.Client.BotRefuted || !r.Client.ClaimsBrowser || !r.Client.UATLSMismatch {
 		t.Errorf("unverified Googlebot claim: %+v", r.Client)
 	}
 
 	r = &engine.Request{ClientIP: "66.249.66.1", Headers: map[string]string{"user-agent": spoof}, TLS: goTLS}
 	Apply(r, v)
-	if !r.Client.BotVerified || r.Client.ClaimsBrowser || r.Client.UATLSMismatch || r.Client.Category != SearchEngine {
+	if !r.Client.BotVerified || r.Client.BotRefuted || r.Client.ClaimsBrowser || r.Client.UATLSMismatch || r.Client.Category != SearchEngine {
 		t.Errorf("verified Googlebot: %+v", r.Client)
 	}
 

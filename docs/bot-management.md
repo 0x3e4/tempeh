@@ -37,7 +37,8 @@ reload.
 
 The page also lists the bots that came, with their operator and how many of
 their requests were verified. Many requests that are *not verified* under a
-name that can be checked are others borrowing it. A bot tempeh cannot check
+name that can be checked are others borrowing it. A false Googlebot is
+refused [by a rule](ai-bots-and-agents.md#a-false-googlebot). A bot tempeh cannot check
 says *no check*. `tempeh ctl bots known` lists the bots tempeh recognizes.
 
 ## Bot score

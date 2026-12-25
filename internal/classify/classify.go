@@ -133,10 +133,11 @@ func Family(ua string) string {
 // Verifier confirms what a client claims (see the verify package). It may
 // be nil.
 type Verifier interface {
-	// Bot reports how ip was confirmed as the named bot ("dns",
+	// Bot reports how the client was confirmed as the named bot ("dns",
 	// "ip_ranges"), or "" if it was not. known is false when there is no
-	// way to check this bot, so "" proves nothing.
-	Bot(bot, ip string) (by string, known bool)
+	// way to check this bot, so "" proves nothing. refuted says the check
+	// was made and the client is not the bot: a failed lookup is none.
+	Bot(bot string, r *engine.Request) (by string, known, refuted bool)
 	// Signature checks a Web Bot Auth signature and returns its agent.
 	Signature(r *engine.Request) (Agent, bool)
 }
@@ -200,7 +201,7 @@ func Apply(r *engine.Request, v Verifier) {
 		c.Bot, c.Category, c.UAFamily = bot.name, bot.category, strings.ToLower(bot.name)
 		c.Operator, c.AIPurpose = bot.operator, bot.purpose
 		if v != nil && priority(bot.category) == 0 {
-			c.VerifiedBy, c.Verifiable = v.Bot(bot.name, r.ClientIP)
+			c.VerifiedBy, c.Verifiable, c.BotRefuted = v.Bot(bot.name, r)
 			c.BotVerified = c.VerifiedBy != ""
 		}
 	case fam != "":

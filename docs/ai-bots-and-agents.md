@@ -112,6 +112,7 @@ The default policies:
 
 | Rule | What | Mode |
 | --- | --- | --- |
+| `googlebot-fake` | block a Googlebot whose address is [not Google's](#a-false-googlebot) | enforce |
 | `ai-bot-unverified` | a verifiable AI claim that fails gets a challenge; scripts get 403 | enforce |
 | `ai-training-crawlers` | block training crawlers | shadow: decide, then enforce |
 | `ai-operator-rate` | tarpit a verified operator above 120 requests a minute per host | shadow: tune, then enforce |
@@ -128,6 +129,35 @@ The default policies:
 A verified AI fetcher still goes through every attack rule. ChatGPT-User and
 agents fetch URLs that people (or prompt injections) chose, so being
 verified is no reason to skip them.
+
+### A false Googlebot
+
+Many scrapers call themselves Googlebot. `googlebot-fake` answers them
+with 403, by `client.bot_refuted`: the claim was checked and is false. That
+takes an answer, either Google's list, at most a week old, without the
+address, or a DNS name that is not Google's.
+
+The real Googlebot must never meet this rule, so in doubt nobody does:
+
+- tempeh got neither the list nor an answer from DNS;
+- the client's address is private or a CDN's, so a proxy hides the client;
+- `X-Forwarded-For` names one of Googlebot's addresses, so a proxy is
+  missing from `trusted_proxies`.
+
+A proxy tempeh doesn't know, with a public address and no
+`X-Forwarded-For`, looks like a false Googlebot. Put it into
+[`trusted_proxies`](behind-a-cdn.md#behind-a-cdn). Being refused by this rule
+alone costs no reputation, so such a proxy isn't banned for it.
+
+To test your site as Googlebot, use the URL inspection in Google's Search
+Console: a browser that borrows the name is refused. For all search engines
+write a rule of your own:
+
+```yaml
+  - id: search-engine-fake
+    when: client.category == "search_engine" && client.bot_refuted
+    action: block
+```
 
 ## Agentic attack frameworks
 

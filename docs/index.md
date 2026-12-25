@@ -32,7 +32,7 @@ does their story add up?"** Its design follows from that:
    and the User-Agent each say what software is talking, and tempeh checks
    that they agree. A Python script with a copied Chrome User-Agent still has
    Python's TLS stack. Claims are verified, not trusted: "I am Googlebot"
-   only counts after forward-confirmed reverse DNS.
+   only counts from Google's own addresses, and a false one is refused.
 2. **Behaviour over single requests.** Every client has counters for the
    last minute (rate, errors, 404s, distinct paths) and a reputation that
    decays over time. A client is judged by what it has been doing, not just
@@ -108,7 +108,7 @@ Everything under [Highlights](#highlights) works today. What comes next:
 | | |
 | --- | --- |
 | **Risk scoring** | Every matching rule adds points: tarpit at 50, block at 80. `allow`, `block`, `tarpit`, `challenge` and `labyrinth` rules can still decide outright. [More](how-a-decision-is-made.md#how-a-decision-is-made) |
-| **CEL policies** | Type-checked when loaded, cost-limited per request, with regex (RE2), lists, sets and CIDR functions. 80 default policies included, among them rules for exploits in the wild and for SQL or scripts in values. [More](policies-cel.md#policies-cel) |
+| **CEL policies** | Type-checked when loaded, cost-limited per request, with regex (RE2), lists, sets and CIDR functions. 81 default policies included, among them rules for exploits in the wild and for SQL or scripts in values. [More](policies-cel.md#policies-cel) |
 | **Subscribed rules** | tempeh's own rules, a team's or a community's, signed and kept up to date without a new image. New ones start in shadow, and a change to a rule you enforce waits for you. [More](subscribing-to-rules.md#subscribing-to-rules) |
 | **Community rules** | rules others wrote for WordPress and the like, each read by a person and signed. They only ever watch until you enforce them. One of yours goes there as a pull request, from the dashboard. [More](subscribing-to-rules.md#rules-from-the-community) |
 | **Shared rules** | one tempeh as the source of your others: rules you write on it reach them within minutes, privately, each with a token you can take back. They can send rules up, which run only once you take them. [More](subscribing-to-rules.md#sharing-rules-between-your-own-tempehs) |

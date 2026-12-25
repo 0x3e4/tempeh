@@ -103,7 +103,8 @@ takes that rule's matches only, and they show as *excepted*.
 URL answered 200") run after the response. They cannot stop that request,
 but they add their score to the client's reputation, so its next requests
 are judged more harshly. Each blocked request also adds
-`state.block_penalty`.
+`state.block_penalty`, except a Googlebot refused [for its address
+alone](ai-bots-and-agents.md#a-false-googlebot).
 
 **6. Event.** The request, the client state, the decision and every matched
 rule are recorded in memory (for the API) and in `events.jsonl`.

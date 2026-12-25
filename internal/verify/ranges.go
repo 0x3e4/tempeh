@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -104,6 +105,28 @@ func (r *Ranges) Contains(bot string, addr netip.Addr) (ok, known bool) {
 		}
 	}
 	return false, known
+}
+
+// listAge is how old a list may be to say that an address is not a bot's.
+// tempeh downloads them twice a day (bots.ranges.refresh); one much older is
+// one it cannot get, and the operator may have new addresses since.
+const listAge = 7 * 24 * time.Hour
+
+// Current reports whether tempeh has every list that names the bot (one at
+// least), fresh enough that an address in none of them is not the bot's.
+func (r *Ranges) Current(bot string, now time.Time) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	named := false
+	for _, s := range r.sources {
+		if slices.Contains(s.Bots, bot) {
+			if l, ok := r.lists[s.URL]; !ok || now.Sub(l.Fetched) >= listAge {
+				return false
+			}
+			named = true
+		}
+	}
+	return named
 }
 
 // Status describes the lists for the admin API.

@@ -577,6 +577,29 @@ func (d *Decision) OnlyReputation(th Thresholds) bool {
 	return false
 }
 
+// RuleFakeGooglebot is the default policy that refuses a Googlebot whose
+// address is not Google's.
+const RuleFakeGooglebot = "googlebot-fake"
+
+// OnlyRule reports whether d blocks for nothing but the policy id: no other
+// enforced rule refuses the request, and what the rules score, without the
+// client's reputation, stays below the block threshold.
+func (d *Decision) OnlyRule(id string, th Thresholds) bool {
+	if d.Action != ActionBlock || d.Reason != id {
+		return false
+	}
+	score := d.Score
+	for _, m := range d.Matches {
+		switch {
+		case m.Rule == "reputation" && m.Source == "state":
+			score -= m.Score
+		case m.Rule != id && m.Mode == ModeEnforce && !m.Overruled && m.Action != ActionScore && m.Action != ActionAllow:
+			return false
+		}
+	}
+	return th.Block <= 0 || score < th.Block
+}
+
 const maxErrors = 5
 
 // Evaluate runs all request-phase rules against req.

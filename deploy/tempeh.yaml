@@ -486,7 +486,8 @@ geoip:
 
 # Verify what bots and AI agents claim to be: with the address lists their
 # operators publish, forward-confirmed reverse DNS (search engines), and Web
-# Bot Auth signatures. Results set client.bot_verified and verified_by.
+# Bot Auth signatures. Results set client.bot_verified, verified_by and
+# bot_refuted, by which the default policies refuse a false Googlebot.
 verify_crawlers: true
 
 # How (with verify_crawlers). Read at startup.

@@ -504,3 +504,33 @@ func TestHitsCountedOnce(t *testing.T) {
 		t.Fatalf("the snapshot's counts went into the original's: %v", req.counted)
 	}
 }
+
+// OnlyRule: the request would have passed but for that one rule.
+func TestOnlyRule(t *testing.T) {
+	th := Thresholds{Block: 80, Tarpit: 50}
+	m := func(id string, a Action, score int, mode Mode) Match {
+		return Match{Rule: id, Source: "policy", Mode: mode, Action: a, Score: score}
+	}
+	fake := m("fake", ActionBlock, 0, ModeEnforce)
+	rep := Match{Rule: "reputation", Source: "state", Mode: ModeEnforce, Action: ActionScore, Score: 80}
+	overruled := m("other", ActionBlock, 0, ModeEnforce)
+	overruled.Overruled = true
+	for name, c := range map[string]struct {
+		d    Decision
+		want bool
+	}{
+		"alone":                   {Decision{Action: ActionBlock, Reason: "fake", Matches: []Match{fake}}, true},
+		"with a few points":       {Decision{Action: ActionBlock, Reason: "fake", Score: 55, Matches: []Match{fake, m("s", ActionScore, 55, ModeEnforce)}}, true},
+		"with points for a block": {Decision{Action: ActionBlock, Reason: "fake", Score: 80, Matches: []Match{fake, m("s", ActionScore, 80, ModeEnforce)}}, false},
+		"with its reputation":     {Decision{Action: ActionBlock, Reason: "fake", Score: 80, Matches: []Match{rep, fake}}, true},
+		"with a shadow rule":      {Decision{Action: ActionBlock, Reason: "fake", Matches: []Match{fake, m("other", ActionBlock, 0, ModeShadow)}}, true},
+		"with an overruled one":   {Decision{Action: ActionBlock, Reason: "fake", Matches: []Match{fake, overruled}}, true},
+		"with another":            {Decision{Action: ActionBlock, Reason: "fake", Matches: []Match{fake, m("other", ActionChallenge, 0, ModeEnforce)}}, false},
+		"decided by another":      {Decision{Action: ActionBlock, Reason: "other", Matches: []Match{m("other", ActionBlock, 0, ModeEnforce), fake}}, false},
+		"not blocked":             {Decision{Action: ActionAllow, Reason: "fake"}, false},
+	} {
+		if got := c.d.OnlyRule("fake", th); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
