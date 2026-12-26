@@ -180,8 +180,12 @@ jobs:
       - name: Publish what the changelog says
         env:
           GH_TOKEN: ${{ github.token }}
+        # The mirror reports a tag twice, so the page may be there already:
+        # then it is brought up to date.
         run: |
           scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
           case $GITHUB_REF_NAME in *-*) pre=true ;; *) pre=false ;; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease=$pre \
+          do=create
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then do=edit; fi
+          gh release $do "$GITHUB_REF_NAME" --verify-tag --prerelease=$pre \
             --title "${GITHUB_REF_NAME#v}" --notes-file notes.md
