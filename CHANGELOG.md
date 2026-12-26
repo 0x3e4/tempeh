@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-26
+
+> tempeh writing bans to a list at Cloudflare, Fastly or AWS WAF is new, and so far tested against stand-ins of their APIs, not with an account there. Begin with `edge_push.mode: dry_run`.
+
 ### Added
 
 - [Blocking at the CDN](docs/blocking-at-the-cdn.md), second half: with `edge_push.mode: on` tempeh keeps a list at Cloudflare as its bans are, and a rule there refuses the banned addresses before they reach your server. One worker writes, reads the list before every change and counts a change only once the list shows it. Entries whose ban is over come off first; while they cannot, nothing is added. With `mode: off` tempeh takes its entries off again. Read [When the CDN throttles](docs/blocking-at-the-cdn.md#when-the-cdn-throttles) before you turn it on.
@@ -21,9 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each release has a page under [Releases](https://github.com/0x3e4/tempeh/releases) on GitHub, to be notified of.
 - The Dockerfile builds for another architecture without emulating it (`docker build --platform linux/arm64`).
 - `./setup.sh` asks behind Cloudflare, Fastly and CloudFront whether banned addresses shall be refused there, and writes `edge_push` as a dry run.
+- Seven [rules for exploits](docs/policies-cel.md#rules-for-exploits) that are attacked or published now: NemesIIS without a cookieless token, Next.js middleware that skips itself, Drupal's installer (Fail2Install), WP Rocket, vBulletin2Shell, Webmin's sign-in and JFrog Artifactory's token endpoint. They block from the start, as the others in `policies/exploits.yaml` do.
 
 ### Changed
 
+- `known-backdoor` also knows the loader NemesIIS leaves in the memory of IIS.
 - `edge_push.min_ttl` is 30 minutes by default, not 10: a dry run hands on fewer bans than before. The list at Cloudflare needs `tempeh` in its name or description.
 - Of tempeh's own bans in one IPv6 /48 at most eight are for the list; the others are held back as `crowded`.
 - `POST /v1/edge-push/sync` no longer answers 503 while another worker reads the list. Within a minute of the last look, or while Cloudflare has put tempeh off, it answers with that look.
@@ -3829,7 +3835,8 @@ The first release with a changelog, under the MIT License. It sums up all of tem
 - The fixes of three reviews: detection bypasses, memory growth, metrics
   encoding, crawler verification, slow clients and redaction.
 
-[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.54.0...HEAD
+[Unreleased]: https://github.com/0x3e4/tempeh/compare/v0.55.0...HEAD
+[0.55.0]: https://github.com/0x3e4/tempeh/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/0x3e4/tempeh/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/0x3e4/tempeh/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/0x3e4/tempeh/compare/v0.51.0...v0.52.0

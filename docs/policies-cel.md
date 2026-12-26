@@ -273,15 +273,22 @@ far; only the patch closes the hole.
 | Rule | What | For |
 | --- | --- | --- |
 | `iis-cookieless-path` | an ASP.NET cookieless token (`/(S(…))/`) with `..`, an overlong dot or a `%uXXXX` escape in the path | CVE-2026-105519, CVE-2026-142748 |
+| `nemesiis-path` | code in the path to an ASP.NET page, or `/.../` in a very long one, without a token | CVE-2026-142748 (NemesIIS) |
+| `nextjs-middleware-bypass` | `x-middleware-subrequest` with the middleware's name five times | CVE-2025-29927 |
 | `nextjs-server-action-rce` | a server action that loads a Node.js module, or its manifest read through `/_next/data/` | CVE-2026-75604 |
 | `vite-dev-server-rce` | code in the name of a Vite virtual module | CVE-2026-140097 |
-| `known-backdoor` | the command headers of webshells on Citrix NetScaler, the `/_sw_rpc` endpoint planted on Vite servers | |
+| `drupal-installer-rce` | PHP code or a database named `.php` in Drupal's installer, and the script it leaves | CVE-2026-132165 (Fail2Install) |
+| `wp-rocket-rce` | a script reported to WP Rocket as a stylesheet or font, or run from its cache | CVE-2026-125812 |
+| `vbulletin-object-injection` | a PHP object in the settings of a vBulletin attachment | CVE-2026-137330 (vBulletin2Shell) |
+| `webmin-login-injection` | two names in one at Webmin's sign-in | CVE-2026-156569 |
+| `artifactory-token-bypass` | JFrog Artifactory's token endpoint with a slash behind it, not signed in | CVE-2026-42018 |
+| `known-backdoor` | the command headers of webshells on Citrix NetScaler, the `/_sw_rpc` endpoint planted on Vite servers, the NemesIIS loader in IIS | |
 | `java4shell-poc-ua` | the public exploits' User-Agent `java4shell-…` | CVE-2026-114938 |
 
 The requests are described after the
 [Emerging Threats Open](https://rules.emergingthreats.net/open/) rules of
-December 2026. An old ASP.NET site that keeps its session in the path is
-left alone: the token alone never matches. The Next.js rule reads
+December 2026 and the write-ups named at each rule. An old ASP.NET site that keeps its session in the path is
+left alone: the token alone never matches. Rules on a body read
 `body.text`, the first 4 KB, and a payload behind that passes.
 
 Before you turn one off for a false positive, make an

@@ -70,8 +70,9 @@ docker build --platform linux/arm64 -t tempeh:arm64 .
 
 ## Making a release
 
-1. Set `version` in `cmd/tempeh/main.go` and the version in
-   `docs/releases-and-security.md`.
+1. Set `version` in `cmd/tempeh/main.go`, and the version in `README.md` and
+   `docs/releases-and-security.md`. `go run scripts/cdnranges.go` brings the
+   CDNs' address ranges up to date.
 2. In `CHANGELOG.md` put `## [1.2.3] - <date>` under *Unreleased*, and the
    comparison links at the end.
 3. If `policies/` changed, [sign the rules](#publishing-the-rules).

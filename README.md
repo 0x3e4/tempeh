@@ -12,7 +12,7 @@ tempeh sits between the internet and nginx, Caddy or Traefik. It recognises clie
 > **Not a payload filter.** tempeh judges who is asking and how they behave. SQL injection or a script in a form, JSON or query value is a sign that adds to the score once you enforce its rules, not something it filters; [the comparison](#how-tempeh-compares) names tools that are one.
 
 [![Sponsor](https://img.shields.io/badge/sponsor-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/0x3e4)
-![Version](https://img.shields.io/badge/version-0.54.0-informational)
+![Version](https://img.shields.io/badge/version-0.55.0-informational)
 ![License](https://img.shields.io/badge/license-MIT-green)
 [![findings](https://img.shields.io/endpoint?url=https%3A%2F%2Fdemo.hecate.pw%2Fapi%2Fv1%2Fscans%2Ftargets%2Fhttps%253A%252F%252Fgithub.com%252F0x3e4%252Ftempeh%2Fshield)](https://demo.hecate.pw/scans/targets/https%3A%2F%2Fgithub.com%2F0x3e4%2Ftempeh)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
@@ -180,7 +180,7 @@ tempeh and the enforcer are the same binary. tempeh itself stays unprivileged; o
 | **[Verified bots and AI agents](docs/ai-bots-and-agents.md)** | Crawler claims are checked by published address lists, reverse DNS and Web Bot Auth. Training, search and user fetches are told apart, and training and search crawlers are held to robots.txt. |
 | **[Behaviour and swarms](docs/swarms.md)** | A decaying reputation per client and network, and groups of clients that look alike however many addresses they rotate through. The swarm rules start in shadow. |
 | **[Risk scoring](docs/how-a-decision-is-made.md)** | Weak signals add up to a score, so one alone blocks nobody. `tempeh ctl why` lists every rule that matched and its points. |
-| **[CEL policies](docs/policies-cel.md) and [Sigma rules](docs/sigma-rules.md)** | 81 policies included, SigmaHQ's web rules kept current, both reloaded without a restart. Rules can also come [by subscription](docs/subscribing-to-rules.md), signed. |
+| **[CEL policies](docs/policies-cel.md) and [Sigma rules](docs/sigma-rules.md)** | 88 policies included, SigmaHQ's web rules kept current, both reloaded without a restart. Rules can also come [by subscription](docs/subscribing-to-rules.md), signed. |
 | **[Safe rollout](docs/running-it-for-real.md#when-a-rule-in-shadow-is-ready)** | Shadow mode with a verdict per rule, and `tempeh simulate` to replay recorded traffic against changed rules. |
 | **[Logins](docs/logins.md)** | For the login pages you name, credential stuffing is seen across accounts, clients and swarms, and unusual logins are flagged per account. The rules start in shadow. |
 | **[Attacks](docs/attacks.md) and [anomalies](docs/anomalies.md)** | Refused requests are gathered into attacks with who, where and how. tempeh learns each host's normal traffic and says when it leaves it. |

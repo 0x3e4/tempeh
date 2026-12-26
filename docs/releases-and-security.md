@@ -5,13 +5,13 @@ Tempeh follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and
 a minor release (0.20 to 0.21) may change a setting or an API, and the
 changelog says so under *Changed*.
 
-Each release has a tag, `v0.54.0`. Those after it also have a page under
+Each release has a tag, `v0.55.0`. From 0.55.0 on, each has a page under
 [Releases](https://github.com/0x3e4/tempeh/releases) on GitHub: *Watch*,
 *Custom*, *Releases* tells you of new ones.
 
 To see what you run, look in the dashboard's header, or use `tempeh version`,
 `tempeh ctl status` or `GET /v1/status`. `make build` and the images of the
-main branch name what is past a release `0.54.0-3-g1a2b3c4`.
+main branch name what is past a release `0.55.0-3-g1a2b3c4`.
 
 ## Images
 
