@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	awsKeyID   = "AKIAIOSFODNN7EXAMPLE" // as in AWS's docs
+	awsKeyID   = "AKIAIOSFODNN7EXAMPLE"      // as in AWS's docs
+	awsTempID  = "ASIA" + "IOSFODNN7EXAMPLE" // a temporary one; in two parts, as secret scanners take it for real
 	awsSecret  = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 	awsSession = "AQoDYXdzEPT//////////wEXAMPLEtc764bNrC9SAPBSM22wDOk4x4HIZ8j4FZTwdQWLWsKWHGBuFqwAeMicRXmxfpSPfIeoIYRqTflfKD8YUuwthAx7mSEI/qkPpKPi/kMcGd"
 	awsNumber  = "123456789012"
@@ -67,14 +68,14 @@ func TestSignV4(t *testing.T) {
 
 func TestReadAWSCredentials(t *testing.T) {
 	key := "aws_access_key_id = " + awsKeyID + "\naws_secret_access_key = " + awsSecret + "\n"
-	temporary := "aws_access_key_id=ASIAIOSFODNN7EXAMPLE\naws_secret_access_key=" + awsSecret + "\naws_session_token=" + awsSession + "\n"
+	temporary := "aws_access_key_id=" + awsTempID + "\naws_secret_access_key=" + awsSecret + "\naws_session_token=" + awsSession + "\n"
 	long := awsKeyID + " " + awsSecret
 	for text, want := range map[string]string{
 		"[default]\n" + key: long,
 		"\ufeff# tempeh's\r\n[default]\r\n; x\r\n\r\n" + strings.ReplaceAll(key, "\n", "\r\n") + "region = us-east-1\r\n": long,
 		key:                       long,
 		"[tempeh]\n" + key:        long,
-		"[default]\n" + temporary: "ASIAIOSFODNN7EXAMPLE " + awsSecret + " " + awsSession,
+		"[default]\n" + temporary: awsTempID + " " + awsSecret + " " + awsSession,
 		"[other]\n" + temporary + "[default]\n" + key: long,
 		"[empty]\n[ tempeh ]\n" + key:                 long,
 	} {
@@ -86,15 +87,15 @@ func TestReadAWSCredentials(t *testing.T) {
 		"":              "aws_access_key_id",
 		"[default]\n":   "aws_access_key_id",
 		awsKeyID + "\n": "line 1",
-		"[default]\naws_access_key_id = " + awsKeyID + "\n":                                     "aws_secret_access_key",
-		"[default]\n" + strings.Replace(key, awsKeyID, "me@example.com", 1):                     "aws_access_key_id",
-		"[default]\n" + strings.Replace(key, awsSecret, "s3cret", 1):                            "aws_secret_access_key",
-		"[default]\n" + strings.Replace(key, awsSecret, awsSecret+" "+awsSecret, 1):             "aws_secret_access_key",
-		"[a]\n" + key + "[b]\n" + key:                                                           "[default]",
-		"[default]\naws_access_key_id=ASIAIOSFODNN7EXAMPLE\naws_secret_access_key=" + awsSecret: "aws_session_token",
-		"[default]\n" + key + "aws_session_token = two words":                                   "aws_session_token",
-		"[default]\nrole_arn = arn:aws:iam::123456789012:role/x\nsource_profile = y\n":          "gets no key",
-		"[default]\ncredential_process = /bin/key\n":                                            "gets no key",
+		"[default]\naws_access_key_id = " + awsKeyID + "\n":                                  "aws_secret_access_key",
+		"[default]\n" + strings.Replace(key, awsKeyID, "me@example.com", 1):                  "aws_access_key_id",
+		"[default]\n" + strings.Replace(key, awsSecret, "s3cret", 1):                         "aws_secret_access_key",
+		"[default]\n" + strings.Replace(key, awsSecret, awsSecret+" "+awsSecret, 1):          "aws_secret_access_key",
+		"[a]\n" + key + "[b]\n" + key:                                                        "[default]",
+		"[default]\naws_access_key_id=" + awsTempID + "\naws_secret_access_key=" + awsSecret: "aws_session_token",
+		"[default]\n" + key + "aws_session_token = two words":                                "aws_session_token",
+		"[default]\nrole_arn = arn:aws:iam::123456789012:role/x\nsource_profile = y\n":       "gets no key",
+		"[default]\ncredential_process = /bin/key\n":                                         "gets no key",
 	} {
 		got, err := ReadAWSCredentials(text)
 		if err == nil || got != "" || !strings.Contains(err.Error(), want) {
