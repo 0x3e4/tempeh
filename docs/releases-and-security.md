@@ -8,6 +8,35 @@ changelog says so under *Changed*. Each release has a tag, `v0.54.0`, and
 run, look in the dashboard's header, or use `tempeh version`, `tempeh ctl
 status` or `GET /v1/status`.
 
+## Images
+
+GitHub builds three images from this repository, for amd64 and arm64, and
+pushes them once the tests have passed:
+
+| Image | What it is |
+| --- | --- |
+| `ghcr.io/0x3e4/tempeh` | tempeh, with the dashboard and this documentation |
+| `ghcr.io/0x3e4/tempeh-enforcer` | the [kernel enforcer](kernel-blocking.md) |
+| `ghcr.io/0x3e4/tempeh-docs` | this documentation as a site of its own |
+
+| Tag | What it is |
+| --- | --- |
+| `latest` | the newest release |
+| `0.55.0`, `0.55` | that release, and the newest of 0.55 |
+| `main`, `main-1a2b3c4` | the main branch, and one commit of it: not released yet |
+
+There are images of every release after 0.54.0.
+
+Give `./setup.sh` the name at *Image*, such as `ghcr.io/0x3e4/tempeh:latest`;
+the enforcer then comes with the same tag. With a `compose.yml` of your own,
+put it at `image:` and take `build:` out. To update:
+
+```sh
+docker compose pull && docker compose up -d   # or scripts/rollout.sh: one worker at a time
+```
+
+## Reporting a vulnerability
+
 To report a vulnerability, follow [SECURITY.md](../SECURITY.md) and please don't
 open a public issue.
 

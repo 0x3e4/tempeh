@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Metrics `tempeh_edge_push_listed`, `_waiting`, `_overdue`, `_overdue_seconds` and `_writes_total`.
 - The dashboard shows the [bans at the CDN](docs/blocking-at-the-cdn.md#on-the-dashboard): on the *Bans* page whether each is on the list, waits or is held back and why, with what does not go as it should above them, and a row under *System → Status*. `on_list` in `GET /v1/edge-push` and *ON IT* in `tempeh ctl edge-push` say the same.
 - `tempeh ctl unban`, `tempeh ctl bypass all` and the dashboard say so when the CDN goes on refusing people for a while.
+- [Ready-made images](docs/releases-and-security.md#images) at `ghcr.io/0x3e4/tempeh`, for amd64 and arm64: GitHub builds them for each release and for `main` once the tests have passed. `./setup.sh` takes the name at *Image*.
+- The Dockerfile builds for another architecture without emulating it (`docker build --platform linux/arm64`).
 - `./setup.sh` asks behind Cloudflare, Fastly and CloudFront whether banned addresses shall be refused there, and writes `edge_push` as a dry run.
 
 ### Changed

@@ -130,16 +130,16 @@ func TestRoutesProtectedHost(t *testing.T) {
 	if code, b := c.do("PUT", "/api/routes/"+dashHost, draft+`}`, nil); code != 428 || !strings.Contains(b, "confirm") {
 		t.Fatalf("unconfirmed: %d %s", code, b)
 	}
-	revertAfter = 300 * time.Millisecond
-	t.Cleanup(func() { revertAfter = 60 * time.Second })
 	var saved RoutesSaved
 	code, b := c.do("PUT", "/api/routes/"+dashHost, draft+`,"confirm":"`+dashHost+`"}`, nil)
 	if code != 200 || json.Unmarshal([]byte(b), &saved) != nil || saved.Revert == "" {
 		t.Fatalf("confirmed: %d %s", code, b)
 	}
 	fileHas(t, path, "192.0.2.40")
-	time.Sleep(time.Second)
-	fileLacks(t, path, "192.0.2.40") // not confirmed through the new route: undone
+	timeOut(t, e.a, saved.Revert)
+	if !waitFor(func() bool { b, _ := os.ReadFile(path); return !strings.Contains(string(b), "192.0.2.40") }) {
+		t.Fatal("not confirmed through the new route, and not undone")
+	}
 
 	// Confirmed in time, it stays.
 	code, b = c.do("PUT", "/api/routes/"+dashHost, draft+`,"confirm":"`+dashHost+`"}`, nil)
@@ -149,8 +149,27 @@ func TestRoutesProtectedHost(t *testing.T) {
 	if code, b := c.do("POST", "/api/routing/confirm/"+saved.Revert, "", nil); code != 204 {
 		t.Fatalf("confirm: %d %s", code, b)
 	}
-	time.Sleep(time.Second)
+	if pending(e.a, saved.Revert) != nil {
+		t.Fatal("confirmed, and still to be undone")
+	}
 	fileHas(t, path, "192.0.2.40")
+}
+
+// pending is the timer that undoes a change unless the page confirms it.
+func pending(a *API, id string) *time.Timer {
+	a.reverts.mu.Lock()
+	defer a.reverts.mu.Unlock()
+	return a.reverts.m[id]
+}
+
+// timeOut ends the time a change has to be confirmed in.
+func timeOut(t *testing.T, a *API, id string) {
+	t.Helper()
+	tm := pending(a, id)
+	if tm == nil {
+		t.Fatalf("no change %q waits to be confirmed", id)
+	}
+	tm.Reset(0)
 }
 
 // A URL shown without its password gets back its own, never another

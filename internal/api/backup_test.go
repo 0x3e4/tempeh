@@ -606,16 +606,19 @@ func TestBackupRestoreFromDashboard(t *testing.T) {
 		t.Fatalf("unconfirmed: %d %s", code, b)
 	}
 	fileHas(t, path, "blog.example.com")
-	revertAfter = 300 * time.Millisecond
-	t.Cleanup(func() { revertAfter = 60 * time.Second })
 	var out BackupRestored
 	code, body := restore(`{"sections":["hosts"],"confirm":"` + dashHost + `"}`)
 	if code != 200 || json.Unmarshal([]byte(body), &out) != nil || out.Revert == "" {
 		t.Fatalf("confirmed: %d %s", code, body)
 	}
 	fileLacks(t, path, "blog.example.com")
-	time.Sleep(time.Second)
-	fileHas(t, path, "# served\nhosts: [shop.example.com, blog.example.com]\n") // not confirmed through it: back as it was
+	timeOut(t, e.a, out.Revert) // not confirmed through it: back as it was
+	if !waitFor(func() bool {
+		b, _ := os.ReadFile(path)
+		return strings.Contains(string(b), "# served\nhosts: [shop.example.com, blog.example.com]\n")
+	}) {
+		t.Fatal("not confirmed through the new route, and not undone")
+	}
 	// Confirmed in time, it stays.
 	code, body = restore(`{"sections":["hosts"],"confirm":"` + dashHost + `"}`)
 	if code != 200 || json.Unmarshal([]byte(body), &out) != nil {
@@ -624,7 +627,9 @@ func TestBackupRestoreFromDashboard(t *testing.T) {
 	if code, b := c.do("POST", "/api/routing/confirm/"+out.Revert, "", nil); code != 204 {
 		t.Fatalf("confirm: %d %s", code, b)
 	}
-	time.Sleep(time.Second)
+	if pending(e.a, out.Revert) != nil {
+		t.Fatal("confirmed, and still to be undone")
+	}
 	fileLacks(t, path, "blog.example.com")
 	// The rules decide nothing of where the host goes.
 	if code, b := restore(`{"sections":["policies/"]}`); code != 200 {

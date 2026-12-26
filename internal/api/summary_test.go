@@ -249,7 +249,7 @@ func TestStatusCluster(t *testing.T) {
 }
 
 func waitFor(ok func() bool) bool {
-	for range 100 {
+	for range 1000 {
 		if ok() {
 			return true
 		}

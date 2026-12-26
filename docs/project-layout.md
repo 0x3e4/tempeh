@@ -20,6 +20,7 @@
 ├── mkdocs.yml            the documentation site's pages and theme
 ├── Makefile              build, test, vet, bench, fuzz, sigma-sync, check, docker, demo
 ├── Dockerfile            build → distroless runtime, plus the enforcer and docs targets
+├── .github/workflows     tests and images for each push to main and each release; the check of community rules
 ├── compose.yml.example   HAProxy + two tempeh workers + nginx; profiles monitoring · kernel · notify · docs
 ├── CHANGELOG.md, SECURITY.md, CONTRIBUTING.md
 └── setup.sh              asks how tempeh should run here and writes compose.yml, config/ (tempeh.yaml in config/tempeh/) and .env

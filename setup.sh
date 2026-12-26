@@ -672,7 +672,10 @@ apprise_urls=
 if [ "$notify" = y ]; then
   ask apprise_urls "Apprise URLs, space-separated (e.g. ntfy://ntfy.sh/my-topic)" ""
 fi
-ask image "Image: build it from this folder, or the name of a published image" "build"
+ask image "Image: build it from this folder, or the name of a published one (ghcr.io/0x3e4/tempeh:latest)" "build"
+if [ "$image" != build ]; then
+  case ${image##*/} in *:*) ;; *) image=$image:latest ;; esac # the enforcer's name is made from it
+fi
 
 # ---- summary -----------------------------------------------------------------
 

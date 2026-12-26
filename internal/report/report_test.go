@@ -351,7 +351,7 @@ type fakeLatest struct {
 }
 
 func (f *fakeLatest) Incr(context.Context, string, time.Duration) (int64, error) { return 1, nil }
-func (f *fakeLatest) Node() string                                              { return "a" }
+func (f *fakeLatest) Node() string                                               { return "a" }
 func (f *fakeLatest) Push(_ context.Context, name, v string, keep int, _ time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

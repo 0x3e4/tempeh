@@ -105,6 +105,8 @@ docker compose exec tempeh-a tempeh ctl why <request-id>
 docker compose up -d --build
 ```
 
+This builds the image from the checkout. For a [ready-made one](docs/releases-and-security.md#images), answer the question *Image* with `ghcr.io/0x3e4/tempeh:latest`.
+
 The dashboard is off until you turn it on: the assistant asks about it, and [Dashboard](docs/built-in-dashboard.md) has the settings.
 
 ### Default endpoints

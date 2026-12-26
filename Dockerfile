@@ -5,14 +5,12 @@
 ARG DOCS=on
 
 # --- build -------------------------------------------------------------------
-FROM golang:1.27.4-alpine AS build
+# Runs on the building machine's architecture; Go compiles for the image's.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-# Without it the image is the version named in cmd/tempeh/main.go.
-ARG VERSION
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w ${VERSION:+-X main.version=${VERSION}}" -o /out/tempeh ./cmd/tempeh
 
 # Bundle the SigmaHQ webserver/proxy rules. Set SIGMA_SYNC=false (and
 # DOCS=off) for an offline build; the local example rules are always
@@ -24,9 +22,14 @@ ARG SIGMA_URL=https://github.com/SigmaHQ/sigma/archive/refs/heads/master.tar.gz
 RUN mkdir -p /out/rules/sigma /out/data \
  && cp -r rules/sigma/local /out/rules/sigma/ \
  && if [ "$SIGMA_SYNC" = "true" ]; then \
-      /out/tempeh sigma sync -url "$SIGMA_URL" -dest /out/rules/sigma/sigmahq \
+      CGO_ENABLED=0 go run -trimpath ./cmd/tempeh sigma sync -url "$SIGMA_URL" -dest /out/rules/sigma/sigmahq \
       || echo "WARNING: Sigma sync failed, image contains local rules only"; \
     fi
+
+# Without it the image is the version named in cmd/tempeh/main.go.
+ARG VERSION
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w ${VERSION:+-X main.version=${VERSION}}" -o /out/tempeh ./cmd/tempeh
 
 # --- kernel enforcer (optional) ---------------------------------------------
 # docker build --target enforcer -t tempeh-enforcer .
@@ -43,7 +46,7 @@ ENTRYPOINT ["tempeh", "enforce"]
 # by nginx; nothing on it loads from elsewhere. setup.sh offers to host it.
 # Material for MkDocs reaches its end of life in May 2027; Zensical, its
 # successor, reads the same mkdocs.yml.
-FROM squidfunk/mkdocs-material:9.8.2 AS docs-build
+FROM --platform=$BUILDPLATFORM squidfunk/mkdocs-material:9.8.2 AS docs-build
 ENV NO_MKDOCS_2_WARNING=1
 # Where the site is served, when that is under a path:
 # --build-arg DOCS_SITE_URL=https://example.com/docs/
@@ -63,7 +66,7 @@ COPY --from=docs-build /src/build/site /usr/share/nginx/html
 
 # The site for the runtime image, or an empty folder with DOCS=off.
 FROM docs-build AS docs-on
-FROM alpine:3.22 AS docs-off
+FROM --platform=$BUILDPLATFORM alpine:3.22 AS docs-off
 RUN mkdir -p /src/build/site
 FROM docs-${DOCS} AS docs-site
 

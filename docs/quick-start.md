@@ -32,7 +32,9 @@ Each question has a default, which Enter takes. It asks about:
   tempeh writes its changes into
   [tempeh.yaml](changing-things-from-the-dashboard.md#written-into-tempehyaml) (`config/tempeh/`, by default);
 - GeoIP, kernel blocking, alerts, and this documentation as a site of its
-  own.
+  own;
+- the image: built from this folder, or a
+  [ready-made one](releases-and-security.md#images).
 
 `./setup.sh --defaults` takes every default: two workers behind HAProxy, a
 self-signed certificate and a demo site. Run it again to change your

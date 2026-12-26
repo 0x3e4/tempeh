@@ -54,6 +54,21 @@ so for a pull request:
 The check on GitHub (`.github/workflows/community-rules.yml`) uses the
 checker of the main branch, has no secret and signs nothing.
 
+## Publishing the images
+
+`.github/workflows/build-images.yml` runs on GitHub for each push to `main`
+and each release tag. It runs `make vet`, `make check` and the tests with the
+race detector, and starts the image once. Only if all of that passes does it
+build the [three images](releases-and-security.md#images) and push them to
+ghcr.io, as packages of whoever owns the repository. A release is the tag
+`v1.2.3`; `v1.2.3-beta.1` leaves `latest` as it is.
+
+To build for another architecture yourself:
+
+```sh
+docker build --platform linux/arm64 -t tempeh:arm64 .
+```
+
 ## Dashboard texts
 
 The dashboard's texts are written in English, and each one is its own key

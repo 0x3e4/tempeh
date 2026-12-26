@@ -95,8 +95,8 @@ type RoutesSaved struct {
 }
 
 // revertAfter is how long a change to the dashboard's own host waits for the
-// page to confirm it (a variable for tests).
-var revertAfter = 60 * time.Second
+// page to confirm it.
+const revertAfter = 60 * time.Second
 
 func (a *API) routesHost(w http.ResponseWriter, r *http.Request) (string, bool) {
 	host, _, err := config.CheckRoute(r.PathValue("host"), config.Route{Upstream: config.Upstreams{{URL: "http://x"}}}, config.TLSVerifyFull, "")
