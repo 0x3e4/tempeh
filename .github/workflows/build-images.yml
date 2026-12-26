@@ -3,6 +3,7 @@
 #   main             main, main-<commit>
 #   v1.2.3           1.2.3, 1.2, 1 (not for 0.x) and latest
 #   v1.2.3-beta.1    1.2.3-beta.1
+# A tag also gets its page under Releases, once its images are there.
 # docs/releases-and-security.md says the same to whoever runs them.
 name: Build and Push Container Images
 
@@ -34,6 +35,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Before anything is pushed: a tag on the wrong commit would become latest.
+      - name: The release is prepared
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME"
+          grep -F "var version = \"${GITHUB_REF_NAME#v}\"" cmd/tempeh/main.go
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
@@ -157,3 +164,24 @@ jobs:
           no-cache-filters: enforcer
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  release:
+    name: Release page
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish what the changelog says
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          case $GITHUB_REF_NAME in *-*) pre=true ;; *) pre=false ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease=$pre \
+            --title "${GITHUB_REF_NAME#v}" --notes-file notes.md

@@ -14,6 +14,7 @@
 ├── scripts/rollout.sh    updates the workers one at a time
 ├── scripts/docs.sh       makes docs/ into the documentation site (with docs.awk)
 ├── scripts/sign-rules.sh signs policies/ into rules/release.json, rules/community/ into rules/community.json
+├── scripts/release-notes.sh  what the changelog says about a release, for its page on GitHub
 ├── scripts/fuzz.sh       runs every fuzz target, one after another
 ├── scripts/landmask.go   the dashboard's world map, countrymask.go its countries, countrycells.go their cells for internal/geo
 ├── scripts/cdnranges.go  the ranges of the CDNs trusted_proxies knows by name, before a release

@@ -60,14 +60,33 @@ checker of the main branch, has no secret and signs nothing.
 and each release tag. It runs `make vet`, `make check` and the tests with the
 race detector, and starts the image once. Only if all of that passes does it
 build the [three images](releases-and-security.md#images) and push them to
-ghcr.io, as packages of whoever owns the repository. A release is the tag
-`v1.2.3`; `v1.2.3-beta.1` leaves `latest` as it is.
+ghcr.io, as packages of whoever owns the repository.
 
 To build for another architecture yourself:
 
 ```sh
 docker build --platform linux/arm64 -t tempeh:arm64 .
 ```
+
+## Making a release
+
+1. Set `version` in `cmd/tempeh/main.go` and the version in
+   `docs/releases-and-security.md`.
+2. In `CHANGELOG.md` put `## [1.2.3] - <date>` under *Unreleased*, and the
+   comparison links at the end.
+3. If `policies/` changed, [sign the rules](#publishing-the-rules).
+4. Commit, and push the tag with it:
+
+   ```sh
+   git tag -a v1.2.3 -m "tempeh 1.2.3"
+   git push origin main v1.2.3
+   ```
+
+GitHub then tests and builds as above. Once the images are up, it publishes
+the release with its part of the changelog (`scripts/release-notes.sh v1.2.3`
+prints it). A tag whose version is not in `main.go` or not in the changelog
+stops before that. `v1.2.3-beta.1` becomes a pre-release and leaves `latest`
+as it is.
 
 ## Dashboard texts
 
