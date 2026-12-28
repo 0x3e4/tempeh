@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Eight [rules for exploits](docs/policies-cel.md#rules-for-exploits) that are attacked now: React2Shell in React's server functions, GeoServer asked for a service under a second name, Grafana led out of its public folder, a .NET object in the ViewState (ONLYOFFICE Workspace), three WordPress plugins (Meta Box, Drag and Drop Multiple File Upload for Contact Form 7, Ninja Forms) and `pearcmd.php` through an include. They block from the start; from tempeh's [rule source](docs/subscribing-to-rules.md#subscribing-to-rules) they come in shadow, unless you trust it in full.
+
 ## [0.55.0] - 2026-12-26
 
 > tempeh writing bans to a list at Cloudflare, Fastly or AWS WAF is new, and so far tested against stand-ins of their APIs, not with an account there. Begin with `edge_push.mode: dry_run`.

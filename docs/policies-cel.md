@@ -276,20 +276,33 @@ far; only the patch closes the hole.
 | `nemesiis-path` | code in the path to an ASP.NET page, or `/.../` in a very long one, without a token | CVE-2026-142748 (NemesIIS) |
 | `nextjs-middleware-bypass` | `x-middleware-subrequest` with the middleware's name five times | CVE-2025-29927 |
 | `nextjs-server-action-rce` | a server action that loads a Node.js module, or its manifest read through `/_next/data/` | CVE-2026-75604 |
+| `react-server-function-rce` | arguments of a React server function that lead to a function of their own, or hide it with escapes or UTF-16 | CVE-2025-55182 (React2Shell) |
 | `vite-dev-server-rce` | code in the name of a Vite virtual module | CVE-2026-140097 |
 | `drupal-installer-rce` | PHP code or a database named `.php` in Drupal's installer, and the script it leaves | CVE-2026-132165 (Fail2Install) |
 | `wp-rocket-rce` | a script reported to WP Rocket as a stylesheet or font, or run from its cache | CVE-2026-125812 |
+| `meta-box-form-takeover` | a registration form for administrators, sent through the form of Meta Box for WordPress | CVE-2026-13355 |
+| `cf7-dnd-upload-script` | a script uploaded through Drag and Drop Multiple File Upload for Contact Form 7 | CVE-2026-5718 |
+| `ninja-forms-upload-script` | a script uploaded through Ninja Forms, or a picture it is to save as one | CVE-2026-0740 |
+| `pearcmd-include` | PEAR's command line given to a PHP script that includes files | CVE-2022-47945 and others |
 | `vbulletin-object-injection` | a PHP object in the settings of a vBulletin attachment | CVE-2026-137330 (vBulletin2Shell) |
+| `viewstate-gadget` | an object that runs code in the `__VIEWSTATE` of an ASP.NET page | CVE-2026-142119 (ONLYOFFICE Workspace) |
+| `geoserver-service-alias` | GeoServer asked for `x/WFS`, or to include a file | CVE-2026-129243, CVE-2026-120705 |
+| `grafana-public-redirect` | a climb and a backslash behind Grafana's `/public/` | CVE-2025-4123 |
 | `webmin-login-injection` | two names in one at Webmin's sign-in | CVE-2026-156569 |
 | `artifactory-token-bypass` | JFrog Artifactory's token endpoint with a slash behind it, not signed in | CVE-2026-42018 |
 | `known-backdoor` | the command headers of webshells on Citrix NetScaler, the `/_sw_rpc` endpoint planted on Vite servers, the NemesIIS loader in IIS | |
 | `java4shell-poc-ua` | the public exploits' User-Agent `java4shell-…` | CVE-2026-114938 |
 
 The requests are described after the
-[Emerging Threats Open](https://rules.emergingthreats.net/open/) rules of
-December 2026 and the write-ups named at each rule. An old ASP.NET site that keeps its session in the path is
-left alone: the token alone never matches. Rules on a body read
-`body.text`, the first 4 KB, and a payload behind that passes.
+[Emerging Threats Open](https://rules.emergingthreats.net/open/) rules and the
+[Nuclei templates](https://github.com/projectdiscovery/nuclei-templates) of
+December 2026 and the write-ups named at each rule. An old ASP.NET site that
+keeps its session in the path or a table in `__VIEWSTATE` is left alone, and so
+is whoever writes an article about one of these.
+
+The two for uploads and the one for Grafana do not report the address, as an
+ordinary person may send such a request. Rules on a body read `body.text`, the
+first 4 KB, and a payload behind that passes.
 
 Before you turn one off for a false positive, make an
 [exception](#exceptions) for the path it is wrong on.
