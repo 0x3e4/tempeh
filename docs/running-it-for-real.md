@@ -136,12 +136,16 @@ rule tester counts such a request as matched. A route's `when` past its
 cost limit refuses the request rather than letting it fall to the route
 after it.
 
-The shipped rules stay within their limits for a request of 8 KB in its
-path, query and cookie each, more than common proxies take in a line.
-One of your own that would not (a long regex over the whole path) is
-named when the rules load: in the log, in `tempeh check`, in the answer
-to a reload (`ctl reload`, the dashboard): make its costly part wait
-behind a cheap condition.
+The shipped rules stay within their limits for an ordinary address of 60
+KB, about as much as tempeh takes: a picture in the path, a dashboard's
+state in the query. Cookies or a query with a PHP session may have 35 KB,
+a path with a folder that begins with a dot 20 KB.
+
+A rule of your own that would not stay within its limit with 8 KB in the
+path, query and cookie each (a long regex over the whole path) is named
+when the rules load: in the log, in `tempeh check`, in the answer to a
+reload (`ctl reload`, the dashboard). Make its costly part wait behind a
+cheap condition.
 
 ## Slow clients
 

@@ -29,11 +29,15 @@ rules:
     tags: [recon]
     title: Probing for secrets, backups and VCS metadata
     when: >
-      [req.path_normalized, req.path_decoded].exists(p,
-        p.matches('(?i)/(\\.env|\\.git/|\\.svn/|\\.hg/|\\.ds_store|\\.htpasswd|wp-config\\.php|id_rsa|\\.aws/|\\.ssh/)')
-        || p.matches('(?i)\\.(bak|old|sql|swp)(;[^/]*)?$'))
+      (req.path_normalized == req.path_decoded ? [req.path_decoded] : [req.path_normalized, req.path_decoded]).exists(p,
+        (p.contains("/.") && p.matches('/\\.[^w]') && p.matches('(?i)/\\.(env|(git|svn|hg|aws|ssh)/|ds_store|htpasswd)'))
+        || (p.matches('(?i)p-conf|/id_') && p.matches('(?i)/(wp-config\\.php|id_rsa)'))
+        || (size(p) > 4 && p.substring(size(p) - 4).lowerAscii() in [".bak", ".old", ".sql", ".swp"])
+        || (p.contains(";") && p.substring(p.lastIndexOf("/") + 1).matches('(?i)\\.(bak|old|sql|swp);')))
     # ";x" after the name: Tomcat, Jetty and Spring drop such path
-    # parameters and serve /db.sql for /db.sql;x.
+    # parameters and serve /db.sql for /db.sql;x. What costs little comes
+    # first: a long path past the cost limit would count as a match, and an
+    # ordinary one can be a picture written into the page (data:image/…).
     action: block
     report: [web_app_attack] # with reports.abuseipdb: what AbuseIPDB is told it was
 
@@ -85,11 +89,13 @@ rules:
     title: PHP session id PHP never issues (PHP2Shell)
     # PHP's session ids are letters, digits, "," and "-", 256 at most.
     # Anything else (NUL, %00, bytes of a heap leak) is an attack on the
-    # session code. Cookies may come joined by "; " or ", " (HTTP/2).
+    # session code. Cookies may come joined by "; " or ", " (HTTP/2). The
+    # name is looked for first: the rest would cost too much on a long query.
     when: >
-      ("cookie" in req.headers
+      ("cookie" in req.headers && req.headers["cookie"].matches('(?i)phpsessid=')
         && req.headers["cookie"].matches('(?i)(^|[;,])[ \t]*phpsessid=([A-Za-z0-9,-]*[^A-Za-z0-9,; \t-]|[A-Za-z0-9,-]{257})'))
-      || req.query.matches('(?i)(^|[&;])phpsessid=([A-Za-z0-9,-]*[^A-Za-z0-9,&;-]|[A-Za-z0-9,-]{257})')
+      || (req.query.matches('(?i)phpsessid=')
+        && req.query.matches('(?i)(^|[&;])phpsessid=([A-Za-z0-9,-]*[^A-Za-z0-9,&;-]|[A-Za-z0-9,-]{257})'))
     action: block
     report: [web_app_attack, hacking]
 
@@ -172,10 +178,11 @@ rules:
     # User-Agent, pentest-i804759 or i3694canary as a name it makes up (Wiz,
     # "Intent IDs", 2026-11-25). Only with one of the frameworks' words
     # beside it: a bare i123 is in many ordinary URLs. The decoded path and
-    # query, lowercased once, as agentic-probe-markers reads them.
+    # query, as agentic-probe-markers reads them, and of a long address the
+    # first 12,000 characters: past the cost limit it would count as a match.
     when: >
-      [req.ua.lowerAscii(), (req.path_decoded + "?" + req.query_decoded).lowerAscii()].exists(s,
-        s.matches('(^|[^a-z0-9])((artex|antifox|pojun|pentest)[-_]([a-z]+[-_])*i[0-9]+|(probe|canary)[-_]i[0-9]+|i[0-9]+[-_]?canary)([^a-z0-9]|$)'))
+      [req.ua, req.path_decoded + "?" + req.query_decoded].exists(s,
+        (size(s) > 12000 ? s.substring(0, 12000) : s).matches('(?i)(^|[^a-z0-9])((artex|antifox|pojun|pentest)[-_]([a-z]+[-_])*i[0-9]+|(probe|canary)[-_]i[0-9]+|i[0-9]+[-_]?canary)([^a-z0-9]|$)'))
     action: block
     report: [web_app_attack]
 

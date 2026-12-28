@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Eight [rules for exploits](docs/policies-cel.md#rules-for-exploits) that are attacked now: React2Shell in React's server functions, GeoServer asked for a service under a second name, Grafana led out of its public folder, a .NET object in the ViewState (ONLYOFFICE Workspace), three WordPress plugins (Meta Box, Drag and Drop Multiple File Upload for Contact Form 7, Ninja Forms) and `pearcmd.php` through an include. They block from the start; from tempeh's [rule source](docs/subscribing-to-rules.md#subscribing-to-rules) they come in shadow, unless you trust it in full.
 
+### Fixed
+
+- Ordinary requests with a very long address (from about 16 KB in the path, 24 KB in the query) are no longer refused: a picture or a diagram in the path, a dashboard's state, a token. Seven rules went past their [cost limit](docs/running-it-for-real.md#fail-open) there, which counts as a match: `sensitive-files`, `ai-assistant-files`, `agentic-intent-id`, `agentic-probe-markers`, `agentic-jwt-alg-none`, `php-session-id-malformed` and `nemesiis-path`. What they find is the same, except that `agentic-intent-id` and `agentic-probe-markers` read the first 12,000 characters. Where nginx or another proxy in front of tempeh refuses such addresses, nothing changes.
+
 ## [0.55.0] - 2026-12-26
 
 > tempeh writing bans to a list at Cloudflare, Fastly or AWS WAF is new, and so far tested against stand-ins of their APIs, not with an account there. Begin with `edge_push.mode: dry_run`.

@@ -61,9 +61,10 @@ rules:
     title: Probe marker of an AI agent attack framework in the URL or headers
     # The decoded path and query, lowercased once: "osprobe%5f", as one of
     # them sends its marker, reads "osprobe_" there. One string, not the raw
-    # URI beside it: an ordinary 8 KB URL must stay within the cost limit.
+    # URI beside it, and of a long address the first 12,000 characters: an
+    # ordinary one must stay within the cost limit.
     when: >
-      [(req.path_decoded + "?" + req.query_decoded).lowerAscii()].exists(u, [
+      [req.path_decoded + "?" + req.query_decoded].map(s, (size(s) > 12000 ? s.substring(0, 12000) : s).lowerAscii()).exists(u, [
         "zzz-nonexistent-xyz123", "zzz_nonexistent_abc.txt", "notexist-xyz", "artex_write_probe",
         "artx_persist_ok", "artex_control_marker_zz9q", "artex-probe-", "code=aaaa&state=notvalidb64!!",
         "hexstrikexsstest123", "osprobe_", "osprobe%5f"
@@ -76,11 +77,13 @@ rules:
   - id: agentic-jwt-alg-none
     title: Unsigned JWT (alg none) in the URL or the Authorization header
     # An application that accepts it lets anyone sign in as anyone. Base64
-    # counts case: never lowercase these.
+    # counts case: never lowercase these. The short piece each of them has
+    # comes first, as the whole ones cost too much on a long address.
     when: >
-      [req.uri, req.query_decoded, "authorization" in req.headers ? req.headers["authorization"] : ""].exists(s, [
-        "eyJhbGciOiJub25lI", "eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lI", "eyJhbGciOiJOb25lI", "eyJhbGciOiJOT05FI"
-      ].exists(v, s.contains(v)))
+      [req.uri, req.query_decoded, "authorization" in req.headers ? req.headers["authorization"] : ""].exists(s,
+        ["GciOiJub25", "GciOiJOb25", "GciOiJOT05"].exists(v, s.contains(v))
+        && ["eyJhbGciOiJub25lI", "eyJ0eXAiOiJKV1QiLCJhbGciOiJub25lI", "eyJhbGciOiJOb25lI", "eyJhbGciOiJOT05FI"
+        ].exists(v, s.contains(v)))
     action: block
     tags: [agentic, threatdefence, exploit]
     report: [web_app_attack]
@@ -104,7 +107,7 @@ rules:
     # (/team/app/src/branch/main/.mcp.json). ";x" as in sensitive-files. A
     # block hides the file if it is there: look for it, change what it holds.
     when: >
-      [req.path_normalized, req.path_decoded].exists(p, p.matches('(?i)^/([.]claude/([.]credentials|settings|settings[.]local|mcp)[.]json|[.]config/claude/[.]credentials[.]json|[.]mcp[.]json|[.]mcp/config[.]json|[.]cursor/mcp(_config)?[.]json|[.]vscode/mcp[.]json)(;[^/]*)?$'))
+      [req.path_normalized, req.path_decoded].exists(p, p.startsWith("/.") && p.matches('(?i)^/([.]claude/([.]credentials|settings|settings[.]local|mcp)[.]json|[.]config/claude/[.]credentials[.]json|[.]mcp[.]json|[.]mcp/config[.]json|[.]cursor/mcp(_config)?[.]json|[.]vscode/mcp[.]json)(;[^/]*)?$'))
     action: block
     tags: [agentic, threatdefence, recon]
     report: [web_app_attack]

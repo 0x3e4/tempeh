@@ -220,7 +220,8 @@ Others (PentAGI, PentestGPT, PentestCode) send nothing of their
 own: they run nmap, ffuf, nuclei, sqlmap and curl as those come. Strix
 tells its model never to mark a request. The probe rule reads the first 2 KB of the path and of the query,
 where the frameworks put their markers: over all of an 8 KB URL it would
-go past its cost limit.
+go past its cost limit. `agentic-probe-markers` and `agentic-intent-id`
+read the first 12,000 characters of both together.
 
 `ai-service-probe` in `policies/default.yaml` (20 points, after the response)
 takes a request for an AI service the site answered 404: OpenAI-compatible
